@@ -233,8 +233,15 @@ fn drive_notch(nw: &mut NotchWindow, frame: &Frame, schedule: &mut Schedule) -> 
     nw.follow_lock(crate::config::current().notch.lock_screen && nw.notch.above_lock_screen());
     redraw |= nw.take_due_repaint(frame.now);
     schedule.wake_by(nw.wake_deadline(frame.now));
-    if redraw || nw.notch.is_animating() {
+    if redraw || nw.notch.is_settling() {
         nw.redraw();
+    } else if let Some(due) = nw.ambient_frame_due() {
+        // Only motion that runs on by itself: a steady few dozen frames a second, not every one the display has.
+        if due <= frame.now {
+            nw.redraw();
+        } else {
+            schedule.wake_by(Some(due));
+        }
     }
     way_back
 }

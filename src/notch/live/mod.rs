@@ -200,16 +200,30 @@ impl Notch {
         self.live.is_some() && !self.activity.is_live() && matches!(self.mode, Mode::Idle | Mode::Peek)
     }
 
-    pub(super) fn live_moves(&self) -> bool {
-        let agent = |activity: &Activity| match activity {
-            Activity::Agent(agent) => agents::moves(agent) || !self.spin.is_settled() || !self.said.is_settled(),
-            Activity::Video(live) => video::continuous(live),
+    /// Live motion that comes to rest: the mark easing between moods, a line changing, an activity leaving, the lock
+    /// opening.
+    pub(super) fn live_settles(&self) -> bool {
+        let settles = |activity: &Activity| match activity {
+            Activity::Agent(_) => !self.spin.is_settled() || !self.said.is_settled(),
             Activity::Lock(opening) => *opening && self.lock_opening(),
-            Activity::Tool(..) => false,
+            Activity::Video(_) | Activity::Tool(..) => false,
         };
-        (self.shows_live() && self.live.as_ref().is_some_and(|live| agent(&live.activity)))
-            || (self.sides_shown() && self.sides.iter().any(|side| agent(&side.activity)))
-            || self.live_leaving.is_some()
+        self.any_live_shown(settles) || self.live_leaving.is_some()
+    }
+
+    /// Live motion that runs for as long as the activity does: an agent's mark turning, a download's light gliding.
+    pub(super) fn live_runs(&self) -> bool {
+        let runs = |activity: &Activity| match activity {
+            Activity::Agent(agent) => agents::moves(agent),
+            Activity::Video(live) => video::continuous(live),
+            Activity::Lock(_) | Activity::Tool(..) => false,
+        };
+        self.any_live_shown(runs)
+    }
+
+    fn any_live_shown(&self, test: impl Fn(&Activity) -> bool) -> bool {
+        (self.shows_live() && self.live.as_ref().is_some_and(|live| test(&live.activity)))
+            || (self.sides_shown() && self.sides.iter().any(|side| test(&side.activity)))
     }
 
     pub(super) fn live_tick(&mut self) -> bool {
@@ -706,7 +720,19 @@ pub(super) mod tests {
         n.set_activities(vec![claude(), recording(now_ms()), claude(), recording(0)]);
         assert!(matches!(n.live.as_ref().map(|live| &live.activity), Some(Activity::Agent(_))));
         assert_eq!(n.sides.len(), 2);
-        assert!(n.live_moves());
+        assert!(n.live_runs(), "the agent's mark turns");
+    }
+
+    #[test]
+    fn turning_mark_draws_at_a_steady_rate() {
+        let mut n = island();
+        n.set_activities(vec![claude()]);
+        settle(&mut n);
+        assert!(!n.is_settling(), "once it's in, only the mark moves");
+        assert_eq!(n.ambient_frame(), Some(crate::notch::MARK_FRAME));
+        n.set_activities(Vec::new());
+        settle(&mut n);
+        assert_eq!(n.ambient_frame(), None);
     }
 
     #[test]

@@ -20,7 +20,7 @@ mod state;
 mod tests;
 mod zones;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::{Pos2, Rect, Vec2};
 use notchbase_sdk::now_ms;
@@ -48,6 +48,11 @@ use preview::Preview;
 
 pub use drop_zone::layouts::Pick;
 pub use preview::sample_thumbnail;
+
+/// The notch dancing to music: 60 frames a second, as smooth as most displays show anything.
+const DANCE_FRAME: Duration = Duration::from_micros(16_667);
+/// An agent's mark turning or a download's light gliding: slow, small motion, smooth at 30 frames a second.
+const MARK_FRAME: Duration = Duration::from_micros(33_333);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -302,15 +307,20 @@ impl Notch {
     }
 
     pub fn is_animating(&self) -> bool {
+        self.is_settling() || self.ambient_frame().is_some()
+    }
+
+    /// Motion that comes to rest by itself: springs easing, pages sliding, things arriving and leaving. It gets every
+    /// frame the display has.
+    pub fn is_settling(&self) -> bool {
         self.mode == Mode::Drop
             || self.springs().any(|spring| !spring.is_settled())
             || self.pages.is_animating()
             || (self.capturing_keys && self.panel_alpha > 0.0)
-            || self.music_is_moving()
             || self.indicator_is_moving()
             || self.pulse_is_moving()
             || self.sides_moving()
-            || self.live_moves()
+            || self.live_settles()
             || self.activity.leaving.is_some()
             || self.tab_rows.is_animating()
             || self.surging()
@@ -319,6 +329,19 @@ impl Notch {
             || self.downloads_move()
             || self.lock_opening()
             || self.launch_moves()
+    }
+
+    /// How often to draw motion that runs on for as long as something lasts (the notch dancing to music, an agent's
+    /// mark turning, a download's light gliding), when nothing else moves. These look the same at a steady few dozen
+    /// frames a second as at a 120 or 144 Hz display's every frame, which would keep the notch drawing nonstop.
+    pub fn ambient_frame(&self) -> Option<Duration> {
+        if self.music_is_moving() {
+            Some(DANCE_FRAME)
+        } else if self.live_runs() {
+            Some(MARK_FRAME)
+        } else {
+            None
+        }
     }
 
     pub fn next_wakeup(&self) -> Option<Instant> {

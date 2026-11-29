@@ -253,6 +253,11 @@ impl NotchWindow {
         due
     }
 
+    /// When the next frame is due for motion that runs on by itself (see `Notch::ambient_frame`), while there is some.
+    pub(in crate::app) fn ambient_frame_due(&self) -> Option<Instant> {
+        self.notch.ambient_frame().map(|frame| self.last_frame + frame)
+    }
+
     pub(in crate::app) fn wake_deadline(&self, now: Instant) -> Option<Instant> {
         [self.repaint_at, self.notch.next_wakeup()].into_iter().flatten().filter(|&at| at > now).min()
     }

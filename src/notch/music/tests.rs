@@ -294,3 +294,18 @@ fn no_artwork_settles_on_note() {
     assert!(n.music_tick(due));
     assert!(n.music.as_ref().is_some_and(|music| music.cover.shown().is_none() && !music.cover.awaits()));
 }
+
+#[test]
+fn dancing_draws_at_a_steady_rate() {
+    let mut n = island();
+    n.set_now_playing(Some(&song(true, 10.0)));
+    n.liquid.set([0.8; crate::media::BANDS]);
+    settle(&mut n);
+    assert!(n.music_is_moving(), "the edge keeps dancing while the music plays");
+    assert!(!n.is_settling(), "nothing else moves, so it needn't take every frame the display has");
+    assert_eq!(n.ambient_frame(), Some(crate::notch::DANCE_FRAME));
+    n.set_now_playing(Some(&song(false, 10.5)));
+    n.liquid.set([0.0; crate::media::BANDS]);
+    settle(&mut n);
+    assert_eq!(n.ambient_frame(), None, "paused, it stops drawing");
+}

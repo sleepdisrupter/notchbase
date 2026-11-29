@@ -868,10 +868,12 @@ impl App {
         }
         let try_minimize = lifecycle::take_try_minimize();
         let try_restore = lifecycle::take_try_restore();
-        let other_way =
-            (try_minimize || try_restore) && std::fs::remove_file(lifecycle::data_dir().join("try-other-way")).is_ok();
-        // Only ever the test window, never whatever else happens to be in front.
-        let test_window = mac::frontmost_pid().is_some_and(|p| Some(p) == mac::running_pid("com.apple.TextEdit"));
+        let trying = try_minimize || try_restore;
+        let other_way = trying && std::fs::remove_file(lifecycle::data_dir().join("try-other-way")).is_ok();
+        // Only ever the test window, never whatever else happens to be in front. Asked only when a test asks: it's a
+        // call into Launch Services, and the files below are two reads, on every tick.
+        let test_window =
+            trying && mac::frontmost_pid().is_some_and(|p| Some(p) == mac::running_pid("com.apple.TextEdit"));
         let stress = lifecycle::data_dir().join("try-stress");
         if try_minimize
             && test_window
@@ -894,8 +896,10 @@ impl App {
                 self.start_minimize(pid, id);
             }
         }
-        let switch = std::fs::read_to_string(lifecycle::data_dir().join("try-switch")).ok();
-        let click = std::fs::read_to_string(lifecycle::data_dir().join("try-click")).ok();
+        let switch =
+            try_restore.then(|| std::fs::read_to_string(lifecycle::data_dir().join("try-switch")).ok()).flatten();
+        let click =
+            try_restore.then(|| std::fs::read_to_string(lifecycle::data_dir().join("try-click")).ok()).flatten();
         if try_restore && let Some(script) = switch {
             let _ = std::fs::remove_file(lifecycle::data_dir().join("try-switch"));
             std::thread::spawn(move || crate::titlebar::post_keys(&script));
@@ -1073,10 +1077,13 @@ impl App {
             slow.mark("render");
             event_loop.set_control_flow(ControlFlow::Poll);
         } else if self.dock.ambient() || self.seats.iter().any(|s| s.dock.ambient()) {
-            // A download bar or a beat moves on its own: fewer frames do for it.
-            self.render();
-            slow.mark("render");
-            event_loop.set_control_flow(ControlFlow::WaitUntil(now + AMBIENT_FRAME));
+            // A download bar or a beat moves on its own: fewer frames do for it. The loop wakes for much else
+            // besides (the watcher threads, events), and a frame on each of those woke ran it at full speed.
+            if now >= self.last_frame + AMBIENT_FRAME {
+                self.render();
+                slow.mark("render");
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.last_frame + AMBIENT_FRAME));
         } else {
             // Waiting on the edge over a full-screen app counts too, so the dock comes up the moment the wait is over.
             let near = pointer.is_some_and(|p| self.dock.edge_distance(p) < 220.0) || self.edge_since.is_some();

@@ -53,6 +53,34 @@ pub struct GlWindow {
     erasers: Erasers,
     panes: Vec<Pane>,
     profile: Option<Profile>,
+    /// When glutin last made the context current the full way, which also has it look at its view again.
+    #[cfg(target_os = "macos")]
+    refreshed: std::cell::Cell<std::time::Instant>,
+}
+
+/// With a notch on every display, each frame of each window switches the GL context. glutin's way of switching asks
+/// the context to look at its view again (`-[NSOpenGLContext update]`), several synchronous calls to the window
+/// server that took a fifth of the main thread. The view doesn't change between frames, so the context is only made
+/// current; the full way still runs on a resize or move (see `on_event`) and every so often in case anything else
+/// changed underneath.
+#[cfg(target_os = "macos")]
+const REFRESH_EVERY: Duration = Duration::from_secs(2);
+
+#[cfg(target_os = "macos")]
+mod current {
+    use glutin::context::{AsRawContext as _, PossiblyCurrentContext, RawContext};
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    /// Makes the context current without touching its view, as `-[NSOpenGLContext makeCurrentContext]` alone does.
+    // On a Mac, CGL is the only kind of context glutin makes, so the pattern can't fail there.
+    #[allow(irrefutable_let_patterns)]
+    pub(super) fn switch_to(context: &PossiblyCurrentContext) -> bool {
+        let RawContext::Cgl(raw) = context.raw_context() else { return false };
+        let Some(context) = (unsafe { raw.cast::<AnyObject>().as_ref() }) else { return false };
+        let () = unsafe { msg_send![context, makeCurrentContext] };
+        true
+    }
 }
 
 const NO_CONFIG: &str = "no OpenGL pixel format is available right now";
@@ -159,17 +187,26 @@ impl GlWindow {
             erasers: Default::default(),
             panes: Vec::new(),
             profile: std::env::var_os("NOTCHBASE_PROFILE").map(|_| Profile::default()),
+            #[cfg(target_os = "macos")]
+            refreshed: std::cell::Cell::new(std::time::Instant::now()),
         })
     }
 
     fn make_current(&self) {
-        if !self.context.is_current() {
-            let _ = self.context.make_current(&self.surface);
+        if self.context.is_current() {
+            return;
         }
+        #[cfg(target_os = "macos")]
+        if self.refreshed.get().elapsed() < REFRESH_EVERY && current::switch_to(&self.context) {
+            return;
+        }
+        let _ = self.context.make_current(&self.surface);
+        #[cfg(target_os = "macos")]
+        self.refreshed.set(std::time::Instant::now());
     }
 
     pub fn on_event(&mut self, event: &WindowEvent) -> bool {
-        if let WindowEvent::Resized(_) = event {
+        if let WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } = event {
             self.make_current();
             self.window.resize_surface(&self.surface, &self.context);
         }
