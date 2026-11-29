@@ -2170,7 +2170,7 @@ dependencies = [
 
 [[package]]
 name = "notchbase"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "alerts",
  "arboard",
