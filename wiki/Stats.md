@@ -1,6 +1,6 @@
 # Stats
 
-The Stats page shows four hardware gauges (CPU, GPU, memory, disk) and, when an assistant is chosen in Settings, a card with the plan usage of **Claude** or **ChatGPT** (through Codex). `src/stats` gathers the numbers without blocking the UI; the page is described in [Pages](Pages.md#stats-pagesstats).
+The Stats page shows four hardware gauges (CPU, GPU, memory, disk), a two-minute temperature graph that shows when the computer throttles, and, when an assistant is chosen in Settings, a card with the plan usage of **Claude** or **ChatGPT** (through Codex). `src/stats` gathers the numbers without blocking the UI; the page is described in [Pages](Pages.md#stats-pagesstats).
 
 ## The `Stats` service (`stats/mod.rs`)
 
@@ -18,6 +18,7 @@ The Stats page shows four hardware gauges (CPU, GPU, memory, disk) and, when an 
 | `claude`, `chatgpt` | a `PlanUsage` each |
 | `claude_refreshing`, `chatgpt_refreshing` | whether a refresh is in flight |
 | `history` | a `UsageHistory`: the last seven days of usage for each assistant (see [History](#history-statshistory)) |
+| `heat` | the last two minutes of `Heat` readings, oldest first (see [Heat](#heat-statsheat)) |
 
 The app only samples while the Stats page is visible, once per `stats.refresh_ms` (1 second by default, at least 250 ms; `Stats::sample`). Each background source publishes into shared state and calls the app's wake closure; `Stats::sync` then copies what is new into the snapshot on the main thread. A manual refresh (clicking the usage card) calls `Stats::refresh_usage`. The assistant whose usage is shown is `assistant.provider` (when `assistant.enabled` is on); see [Configuration](Configuration.md).
 
@@ -32,6 +33,21 @@ The `notchbase-stats` thread owns a `Probe`. It publishes the static facts (GPU 
 - **GPU**:
   - Windows: a PDH query on the counter `\GPU Engine(*engtype_3D)\Utilization Percentage`, summing every 3D engine instance. The name is the first non-software DXGI adapter's description.
   - macOS: the `IOAccelerator` service's `PerformanceStatistics` dictionary, key `Device Utilization %`, read through IOKit. The name comes from the accelerator's `model` property, with "GPU" appended when it is missing ("Apple M4" becomes "Apple M4 GPU").
+
+## Heat (`stats/heat`)
+
+The `notchbase-heat` thread takes a `Heat` reading every 2 seconds (`HEAT_EVERY`) and keeps the last 60 (`HEAT_KEPT`, two minutes). It runs whether or not the Stats page is open, so the graph already has a past when the page appears, and it never wakes the app: `Stats::sync` copies the readings while the page samples, only when there are new ones. On a computer that reports nothing, the thread ends after its first reading. A reading is cheap (a few SMC calls and one notify read on macOS, one PDH collection on Windows).
+
+A `Heat` is the CPU and GPU temperature in °C, each optional, and a `Limit`: `Speed(share)` (the share of full speed the processor may run at), `Pressure(level)` (`Nominal`, `Moderate`, `Heavy` or `Critical`), or `Unknown`. A reading counts as throttled below 97% speed or above nominal pressure. Readings outside 5 to 130 °C are dropped as sensors that aren't wired up.
+
+- macOS (`heat/macos.rs`), with no administrator rights:
+  - Temperatures from the System Management Controller (`AppleSMC`, `IOConnectCallStructMethod`), the way Mac temperature apps read it. At start every key is listed once, and the temperature keys that read a plausible value are kept: `Tp` and `Te` (`flt`) for the CPU and `Tg` for the GPU on Apple silicon, `TC` and `TG` (`sp78`) on Intel. Each side is the average of its keys. Which key is which isn't documented by Apple; these are the prefixes other tools use.
+  - When the SMC has no keys for a side, the HID temperature sensors are read for it instead (`IOHIDEventSystemClient`, usage page `0xff00`, usage 5): `pACC`/`eACC MTR Temp` (or `tdie`) for the CPU and `GPU MTR Temp` for the GPU.
+  - Throttling is the system's thermal pressure level, `com.apple.system.thermalpressurelevel` through `notify_get_state` (the level `powermetrics` reports): nominal, moderate, heavy, then trapping and sleeping, which both count as critical. Apple silicon reports no speed percentage without administrator rights.
+- Windows (`heat/windows.rs`), PDH counters that need no administrator rights:
+  - The CPU temperature is the hottest ACPI thermal zone, `\Thermal Zone Information(*)\High Precision Temperature` (tenths of a kelvin), or `Temperature` (kelvins) where that's missing. Not every PC exposes a zone. Windows reports no GPU temperature here.
+  - Throttling is `\Processor Information(_Total)\% Performance Limit`: 100 at full speed, lower while heat or power hold the processor back.
+- Other systems report nothing.
 
 ## Plan usage
 
@@ -133,4 +149,4 @@ The walk does not follow symlinks or leave its volume, skips iCloud folders that
 
 ## Tests
 
-`stats/history` tests the sample format and corrupt lines, de-duplication and the 10 minute rule, pruning and thinning, loading, appending and compacting in temporary folders, the writer thread (including a read-only history that never writes), and day bucketing in UTC and New York time. `crates/usage` (shared with the dock) has tests for Claude's history file format and reset detection, the MSIX package lookup, credentials parsing and Keychain output decoding, the API response parser, RFC 3339 parsing, and the refresh and hold state machine, and for ChatGPT's rollout discovery, backward tailing across chunk boundaries, snapshot parsing, slot placement and resets, using fixture files in temporary folders. `stats/disk` measures small trees in temporary folders (large files listed flat with folders keeping the rest, build folders and machines leaving the part they sit in, readable names) and checks which part each home folder goes to. `stats/apps` tests the ranking, the leaders that get published, the rule for what may be quit, and reads the real machine without asserting particular values. `stats/hardware` has smoke tests that read the real machine without asserting particular values.
+`stats/history` tests the sample format and corrupt lines, de-duplication and the 10 minute rule, pruning and thinning, loading, appending and compacting in temporary folders, the writer thread (including a read-only history that never writes), and day bucketing in UTC and New York time. `crates/usage` (shared with the dock) has tests for Claude's history file format and reset detection, the MSIX package lookup, credentials parsing and Keychain output decoding, the API response parser, RFC 3339 parsing, and the refresh and hold state machine, and for ChatGPT's rollout discovery, backward tailing across chunk boundaries, snapshot parsing, slot placement and resets, using fixture files in temporary folders. `stats/disk` measures small trees in temporary folders (large files listed flat with folders keeping the rest, build folders and machines leaving the part they sit in, readable names) and checks which part each home folder goes to. `stats/apps` tests the ranking, the leaders that get published, the rule for what may be quit, and reads the real machine without asserting particular values. `stats/hardware` has smoke tests that read the real machine without asserting particular values. `stats/heat` tests the two-minute log, what counts as throttled, dropping dead sensors, SMC value decoding and the macOS pressure levels, and reads the real machine (printing what it found) without asserting particular values.

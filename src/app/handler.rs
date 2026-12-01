@@ -155,6 +155,9 @@ impl App {
         if let Some(history) = self.notches.iter().find_map(|nw| nw.notch.previewed_history()) {
             self.panel.stats.pin_history(history);
         }
+        if let Some(heat) = self.notches.iter().find_map(|nw| nw.notch.previewed_heat()) {
+            self.panel.stats.pin_heat(heat);
+        }
         if let Some((storage, _, _)) = self.notches.iter().find_map(|nw| nw.notch.previewed_storage()) {
             self.panel.stats.pin_storage(storage);
         }

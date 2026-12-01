@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use crate::notch::Notch;
-use crate::stats::{AppUsage, DAYS, Item, Part, PartUsage, Resource, Storage, UsageHistory, Week};
+use crate::stats::{
+    AppUsage, DAYS, HEAT_KEPT, Heat, Item, Limit, Part, PartUsage, Pressure, Resource, Storage, UsageHistory, Week,
+};
+use crate::ui::spring::smoothstep;
 
 use super::Preview;
 
@@ -39,6 +42,11 @@ impl Notch {
         Some(UsageHistory::both(Week::ending_today(peaks)))
     }
 
+    /// Two minutes of a busy Mac warming up until it throttles.
+    pub fn previewed_heat(&self) -> Option<Vec<Heat>> {
+        (self.preview? == Preview::Stats).then(sample_heat)
+    }
+
     pub fn previewed_storage(&self) -> Option<(Storage, u64, u64)> {
         (self.preview? == Preview::StatsDisk).then(|| (sample_storage(), DISK.0, DISK.1))
     }
@@ -46,6 +54,21 @@ impl Notch {
     pub fn previewed_apps(&self) -> Option<(Resource, Vec<AppUsage>)> {
         (self.preview? == Preview::StatsApps).then(|| (Resource::Cpu, sample_apps()))
     }
+}
+
+fn sample_heat() -> Vec<Heat> {
+    (0..HEAT_KEPT)
+        .map(|i| {
+            let t = i as f32 / (HEAT_KEPT - 1) as f32;
+            let wobble = (i as f32 * 0.9).sin() * 1.2 + (i as f32 * 0.37).cos() * 0.8;
+            let throttled = (0.5..0.68).contains(&t) || t > 0.8;
+            Heat {
+                cpu: Some(61.0 + 25.0 * smoothstep(0.1, 0.55, t) + wobble),
+                gpu: Some(54.0 + 17.0 * smoothstep(0.2, 0.7, t) + wobble * 0.5),
+                limit: Limit::Pressure(if throttled { Pressure::Heavy } else { Pressure::Nominal }),
+            }
+        })
+        .collect()
 }
 
 fn sample_storage() -> Storage {

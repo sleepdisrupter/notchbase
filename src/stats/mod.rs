@@ -4,6 +4,7 @@
 mod apps;
 pub(crate) mod disk;
 mod hardware;
+mod heat;
 mod history;
 mod sampler;
 
@@ -12,6 +13,7 @@ use std::time::SystemTime;
 
 pub use apps::{AppUsage, LISTED, LISTS_APPS, Resource, top};
 pub use disk::{Item, Part, PartUsage, Storage};
+pub use heat::{HEAT_EVERY, HEAT_KEPT, Heat, Limit, Pressure};
 pub use history::{DAYS, Day, UsageHistory, Week};
 pub use notchbase_usage::{PlanUsage, USAGE_STALE_AFTER, UsageWindow};
 
@@ -20,6 +22,7 @@ use notchbase_usage::{Claude, Codex};
 use crate::assistant::Provider;
 use crate::poll::{Wake, lock};
 use hardware::Readings;
+use heat::HeatLog;
 use history::History;
 use sampler::Sampler;
 
@@ -40,6 +43,8 @@ pub struct Snapshot {
     pub chatgpt: PlanUsage,
     pub chatgpt_refreshing: bool,
     pub history: UsageHistory,
+    /// Temperatures and throttling, a reading every `HEAT_EVERY`, oldest first, at most `HEAT_KEPT`.
+    pub heat: Vec<Heat>,
 }
 
 impl Snapshot {
@@ -65,6 +70,7 @@ impl Snapshot {
 pub struct Stats {
     snapshot: Snapshot,
     sampler: Sampler,
+    heat: HeatLog,
     disk: disk::Disk,
     claude: Claude,
     codex: Codex,
@@ -76,6 +82,7 @@ impl Stats {
         Self {
             snapshot: Snapshot::default(),
             sampler: Sampler::spawn(Arc::clone(&wake)),
+            heat: HeatLog::spawn(),
             disk: disk::Disk::new(Arc::clone(&wake)),
             history: History::open(Arc::clone(&wake), logs_history),
             codex: Codex::new(Arc::clone(&wake)),
@@ -139,6 +146,9 @@ impl Stats {
         if let Some(readings) = self.sampler.take() {
             self.snapshot.show(readings);
         }
+        if let Some(heat) = self.heat.take() {
+            self.snapshot.heat = heat;
+        }
         if let Some(storage) = self.disk.take() {
             self.snapshot.storage = storage;
         }
@@ -161,6 +171,12 @@ impl Stats {
     pub fn pin_history(&mut self, history: UsageHistory) {
         self.history.pin(history);
         self.snapshot.history = history;
+    }
+
+    /// Shows fixed temperatures, for previews.
+    pub fn pin_heat(&mut self, heat: Vec<Heat>) {
+        self.heat = HeatLog::pinned();
+        self.snapshot.heat = heat;
     }
 
     pub fn snapshot(&self) -> &Snapshot {

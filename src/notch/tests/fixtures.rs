@@ -234,6 +234,7 @@ impl Rig {
                 disk_free: disk.as_ref().map(|(_, free, _)| *free),
                 disk_total: disk.as_ref().map(|(_, _, total)| *total),
                 storage: disk.map(|(storage, _, _)| storage).unwrap_or_default(),
+                heat: n.previewed_heat().unwrap_or_default(),
                 ..self.stats.clone()
             }
         });

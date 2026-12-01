@@ -1,4 +1,5 @@
-//! The Stats page: gauges for the CPU, GPU, memory and disk, with the assistant's usage card and its week below.
+//! The Stats page: gauges for the CPU, GPU, memory and disk, then the temperature card, with the assistant's usage card
+//! and its week below.
 //! Picking a gauge lists the apps or the storage behind it.
 
 mod apps;
@@ -6,6 +7,7 @@ mod arc;
 mod card;
 mod format;
 mod gauges;
+mod heat;
 mod storage;
 mod tone;
 mod week;
@@ -36,7 +38,7 @@ impl StatsPage {
     }
 
     pub fn height(&self, stats: &Snapshot, assistant: Option<Provider>) -> f32 {
-        let top = GAUGES_H + self.lists_height();
+        let top = GAUGES_H + self.lists_height() + heat::height(stats);
         match assistant {
             Some(assistant) => {
                 let card = card::height(stats.usage(assistant).0, assistant);
@@ -56,9 +58,11 @@ impl StatsPage {
         actions.extend(self.apps.ui(ctx, stats, gauges.left_bottom(), rect.width()));
         let under_apps = gauges.left_bottom() + vec2(0.0, self.apps.height());
         actions.extend(self.storage.ui(ctx, stats, under_apps, rect.width()));
+        let heat_top = gauges.bottom() + self.lists_height();
+        heat::paint(ctx, stats, heat_top);
         let Some(assistant) = assistant else { return actions };
         let card = Rect::from_min_size(
-            pos2(rect.left(), gauges.bottom() + self.lists_height() + metrics::SECTION_GAP),
+            pos2(rect.left(), heat_top + heat::height(stats) + metrics::SECTION_GAP),
             vec2(rect.width(), card::height(stats.usage(assistant).0, assistant)),
         );
         actions.extend(self.card.ui(ctx, stats, card, assistant));

@@ -5,7 +5,7 @@ description: Everything about notchbase, the fluid notch / Dynamic Island app fo
 
 # notchbase
 
-notchbase is a small black shape at the top of the screen that grows when you hover it and opens into a panel: a music player with the volume under it and a per-app sound mixer one click away, a grid of tools (color picker, screenshots, screen recording, timer, alerts), a shelf for files, hardware and AI-plan stats, and a calendar. On a Mac with a notch it wraps the hardware notch; elsewhere it's a floating island. Everything it remembers is in one `config.json`. It updates itself, and anyone can add tools to it as plugins written in Rust.
+notchbase is a small black shape at the top of the screen that grows when you hover it and opens into a panel: a music player with the volume under it and a per-app sound mixer one click away, a grid of tools (color picker, screenshots, screen recording, timer, alerts), a shelf for files, hardware stats with temperatures and throttling, AI-plan usage, and a calendar. On a Mac with a notch it wraps the hardware notch; elsewhere it's a floating island. Everything it remembers is in one `config.json`. It updates itself, and anyone can add tools to it as plugins written in Rust.
 
 This skill does two jobs:
 
@@ -33,7 +33,7 @@ This skill does two jobs:
 | Automatic updates, publishing releases | `references/Updates.md` |
 | The Calendar: iCal links, Apple Calendar, Days and Month views, events, colors, links, join buttons | `references/Calendar.md` |
 | Claude Code and Codex prompts and progress in the notch, the hooks it installs | `references/Assistant.md` |
-| The Stats tab, Claude and ChatGPT plan usage, "Expired" | `references/Stats.md` |
+| The Stats tab, temperatures and throttling, Claude and ChatGPT plan usage, "Expired" | `references/Stats.md` |
 | The Alerts webhook: sending notifications from scripts | `references/Alerts.md` |
 | The Shelf: dropping files, converting, compressing, PDFs, dragging out | `references/Shelf.md` |
 | Per-app volume, devices | `references/Sound-Mixer.md` |
