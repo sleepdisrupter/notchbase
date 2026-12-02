@@ -50,7 +50,16 @@ On macOS, install from `notchbase.app` (see [Platform: macOS](Platform-macOS.md#
 
 ## Uninstalling
 
-`--uninstall` stops notchbase, turns off Open at login, removes the Start menu shortcut and the Apps entry, copies `config.json` and the `tools` folder from beside the app into `kept-settings` in the data directory (`%APPDATA%\notchbase` on Windows, `~/Library/Application Support/notchbase` on macOS, or `NOTCHBASE_DATA_DIR`), replacing what an earlier uninstall kept there, and then deletes the install folder once the process has exited. If they can't be kept, it stops and leaves the install folder in place. Your shelf, assistant data and tool data in the data directory stay put, and installing again brings the kept settings back.
+`--uninstall` stops notchbase, turns off Open at login, removes the Start menu shortcut and the Apps entry, copies `config.json` and the `tools` folder from beside the app into `kept-settings` in the data directory (`%APPDATA%\notchbase` on Windows, `~/Library/Application Support/notchbase` on macOS, or `NOTCHBASE_DATA_DIR`), replacing what an earlier uninstall kept there, and then deletes the install folder. Windows can't delete a running program, so on Windows the program first moves itself to `notchbase-uninstalled.exe` in the temp folder (the next uninstall replaces it, and Windows cleans the temp folder) and the folder goes straight away, with no script left to run after it exits. If it can't move, everything else in the folder still goes. On a Mac a shell deletes the app two seconds after the process exits. If they can't be kept, it stops and leaves the install folder in place. Your shelf, assistant data and tool data in the data directory stay put, and installing again brings the kept settings back.
+
+## Antivirus warnings
+
+Some antivirus programs (Kaspersky has, as `UDS:Trojan-PSW.Win64.Stealer`) flag a new notchbase release on Windows. `UDS` means the verdict came from the vendor's cloud reputation, not from a signature written for notchbase: the file is new, few people have it, it isn't signed, and it does things spyware also does, such as watching keys for shortcuts and reading the browser's address bar. It's a false positive, and the source of every build is in this repository.
+
+- To keep using it, restore the file from the antivirus quarantine and add the notchbase folder (`%LOCALAPPDATA%\Programs\notchbase`) as an exclusion.
+- To get it cleared for everyone, send the file to the vendor as a false positive. Kaspersky: open [opentip.kaspersky.com](https://opentip.kaspersky.com), upload the file, click **Submit to reanalyze** on the result and leave an email address. Microsoft Defender: [submit it as a developer or user](https://www.microsoft.com/wdsi/filesubmission). Others: [VirusTotal](https://www.virustotal.com) shows which engines flag it, and each vendor has its own false-positive form.
+
+See [Updates](Updates.md#signing-windows-builds) for how releases are signed.
 
 ## Open at login
 

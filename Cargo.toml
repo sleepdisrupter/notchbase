@@ -34,6 +34,8 @@ version = "0.36.0"
 edition.workspace = true
 description = "A fluid notch for macOS and Windows that actually does things"
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
 
 [dependencies]

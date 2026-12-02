@@ -16,6 +16,17 @@ function Fail([string]$message) {
     exit 1
 }
 
+# Signs a program in place with NOTCHBASE_SIGN_COMMAND, a command line with {file} where the program's path goes,
+# for example: signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a "{file}"
+# cmd runs it, so the line goes over exactly as written. The signature is checked afterwards.
+function Sign([string]$path) {
+    $line = $env:NOTCHBASE_SIGN_COMMAND.Replace("{file}", $path)
+    $run = Start-Process cmd.exe -ArgumentList "/s /c `"$line`"" -NoNewWindow -Wait -PassThru
+    if ($run.ExitCode -ne 0) { Fail "Signing $(Split-Path -Leaf $path) failed (exit code $($run.ExitCode))." }
+    $status = (Get-AuthenticodeSignature $path).Status
+    if ($status -ne "Valid") { Fail "$(Split-Path -Leaf $path) isn't validly signed after signing: $status." }
+}
+
 # Runs a program for its exit code and output alone. Windows PowerShell turns anything a program writes to stderr
 # into an error, which would stop the script, so stderr is dropped with errors allowed.
 function Quietly([scriptblock]$run) {
@@ -70,6 +81,13 @@ $file = Join-Path $stage $name
 Copy-Item (Join-Path $out "notchbase.exe") $file
 $setup = Join-Path $stage "notchbase-setup.exe"
 Copy-Item (Join-Path $out "notchbase-setup.exe") $setup
+# Signing changes the files, so it comes before their hash goes into latest.json.
+$signed = [bool]$env:NOTCHBASE_SIGN_COMMAND
+if ($signed) {
+    Write-Host "Signing the app and the installer..." -ForegroundColor Cyan
+    Sign $file
+    Sign $setup
+}
 $sha = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
 $size = (Get-Item $file).Length
 
@@ -101,7 +119,13 @@ Write-Host "  release   $tag on $repo"
 Write-Host "  file      $name ($([math]::Round($size / 1MB, 1)) MB)"
 Write-Host "  sha256    $sha"
 Write-Host "  also      notchbase-setup.exe, latest.json"
+Write-Host "  signed    $(if ($signed) { 'yes' } else { 'no' })"
 Write-Host ""
+if (-not $signed) {
+    Write-Host "Unsigned: antivirus programs and SmartScreen are quicker to flag it. Set NOTCHBASE_SIGN_COMMAND to sign" -ForegroundColor Yellow
+    Write-Host "(see wiki\Updates.md, Signing Windows builds)." -ForegroundColor Yellow
+    Write-Host ""
+}
 if ($DryRun) {
     Write-Host "Dry run: nothing was uploaded. The files are in $stage." -ForegroundColor Yellow
     exit 0

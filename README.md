@@ -108,6 +108,13 @@ SmartScreen warns about apps it hasn't seen many times before. Click **More info
 
 </details>
 
+<details>
+<summary><b>An antivirus says notchbase is a trojan or a stealer</b></summary>
+
+That's a false positive. New, unsigned releases have no reputation yet, and notchbase does things that heuristics also see in spyware, like listening for shortcut keys and reading the browser's address bar for video downloads. Restore it from quarantine and add the notchbase folder as an exclusion. [Installing](wiki/Installing.md#antivirus-warnings) says how to report it to the vendor so it's cleared for everyone.
+
+</details>
+
 ### First launch
 
 On a Mac, the notch opens by itself on a short **Welcome** walkthrough that asks for one permission at a time (Accessibility, Screen Recording, Bluetooth and so on). Each one says what it's for, and you can skip any of them; a feature that needs a permission you skipped will ask again when you use it, or you can grant them later in **Settings › Permissions**. On Windows there's nothing to grant.

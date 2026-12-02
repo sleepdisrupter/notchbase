@@ -144,6 +144,24 @@ The Mac and Windows builds are made on their own systems, one after the other. W
 
 Mac builds of notchbase itself are signed with the pinned release certificate (see [Platform: macOS](Platform-macOS.md#signing-and-permissions)). A build signed any other way makes every Mac user grant their permissions again after updating.
 
+## Signing Windows builds
+
+Windows builds are unsigned unless `NOTCHBASE_SIGN_COMMAND` is set when `release-github.ps1` runs. It is a command line with `{file}` where the program's path goes; the script runs it for `notchbase.exe` and `notchbase-setup.exe` before hashing them, then checks the signature with `Get-AuthenticodeSignature` and stops if it isn't valid. For a certificate on a USB token or in the certificate store:
+
+```
+set NOTCHBASE_SIGN_COMMAND=signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a "{file}"
+```
+
+For Azure Artifact Signing (formerly Trusted Signing), point `signtool` at its dlib and metadata file:
+
+```
+set NOTCHBASE_SIGN_COMMAND=signtool sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib "C:\path\Azure.CodeSigning.Dlib.dll" /dmdf "C:\path\metadata.json" "{file}"
+```
+
+Unsigned programs are what antivirus programs flag most. A new unsigned build has no reputation, and notchbase does several things that, without a known publisher, look like spyware to heuristics: low-level keyboard hooks (media keys, the Windows-key summon, the color picker, Roam), reading the foreground window and the browser's address bar (video downloads), passing a browser name to yt-dlp's `--cookies-from-browser`, reading Claude Code's login token for plan usage, the clipboard, screen capture, and an updater that downloads and runs new versions. Signing lets an antivirus vendor trust every release from the same certificate instead of judging each new file. Every executable also carries version details (product, description, version, copyright) through `notchbase-build`, which heuristics weigh too.
+
+When an antivirus flags a release anyway, report it as a false positive to that vendor with the file from the release page. See [Installing](Installing.md#antivirus-warnings).
+
 ## Releasing a fork
 
 A fork can ship its own releases, and its copies update from them:

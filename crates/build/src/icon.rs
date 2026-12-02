@@ -1,6 +1,4 @@
-//! Builds a Windows .res from the app icon by hand, so the build doesn't need rc.exe.
-
-use std::path::{Path, PathBuf};
+//! The icon resources: every image in the .ico, and the group that lists them.
 
 // Ids and memory flags match what rc.exe writes.
 const RT_ICON: u16 = 3;
@@ -12,25 +10,7 @@ const GROUP_FLAGS: u16 = 0x1030;
 const DIR_LEN: usize = 6;
 const ENTRY_LEN: usize = 16;
 
-pub fn embed_icon(icon: &Path, res_name: &str) {
-    println!("cargo:rerun-if-changed={}", icon.display());
-    let os = std::env::var("CARGO_CFG_TARGET_OS").ok();
-    let env = std::env::var("CARGO_CFG_TARGET_ENV").ok();
-    if !links_resources(os.as_deref(), env.as_deref()) {
-        return;
-    }
-    let ico = std::fs::read(icon).unwrap_or_else(|err| panic!("can't read {}: {err}", icon.display()));
-    let res = resources(&ico).unwrap_or_else(|| panic!("{} isn't a valid icon", icon.display()));
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join(res_name);
-    std::fs::write(&out, res).expect("write the icon resource");
-    println!("cargo:rustc-link-arg-bins={}", out.display());
-}
-
-fn links_resources(os: Option<&str>, env: Option<&str>) -> bool {
-    os == Some("windows") && env == Some("msvc")
-}
-
-fn resources(ico: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn resources(ico: &[u8]) -> Option<Vec<u8>> {
     let count = usize::from(u16::from_le_bytes([*ico.get(4)?, *ico.get(5)?]));
     let mut res = Vec::new();
     header(&mut res, 0, 0, 0, 0);
@@ -49,7 +29,7 @@ fn resources(ico: &[u8]) -> Option<Vec<u8>> {
     Some(res)
 }
 
-fn resource(res: &mut Vec<u8>, kind: u16, id: u16, flags: u16, data: &[u8]) {
+pub(crate) fn resource(res: &mut Vec<u8>, kind: u16, id: u16, flags: u16, data: &[u8]) {
     header(res, data.len() as u32, kind, id, flags);
     res.extend(data);
     while !res.len().is_multiple_of(4) {
@@ -98,21 +78,6 @@ mod tests {
 
     fn long(bytes: &[u8], at: usize) -> u32 {
         u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
-    }
-
-    #[test]
-    fn only_msvc_links_the_resource() {
-        assert!(links_resources(Some("windows"), Some("msvc")));
-        assert!(!links_resources(Some("windows"), Some("gnu")));
-        assert!(!links_resources(Some("macos"), Some("")));
-        assert!(!links_resources(Some("linux"), Some("gnu")));
-        assert!(!links_resources(None, Some("msvc")));
-        assert!(!links_resources(Some("windows"), None));
-    }
-
-    #[test]
-    fn icon_is_not_read_outside_msvc() {
-        embed_icon(Path::new("no/such/icon.ico"), "unused.res");
     }
 
     #[test]
@@ -198,7 +163,7 @@ mod tests {
 
     #[test]
     fn shipped_icon_converts() {
-        let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icon/notchbase.ico");
+        let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icon/notchbase.ico");
         let file = std::fs::read(icon).unwrap();
         let res = resources(&file).expect("a valid icon");
         let count = usize::from(word(&file, 4));

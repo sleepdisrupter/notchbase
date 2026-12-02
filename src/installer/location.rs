@@ -117,6 +117,23 @@ pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Deletes the folder the running program is in. The program is moved to `parked` first, since Windows can delete a
+/// running program's folder only once the program has moved out. If it can't move, the rest of the folder still goes.
+#[cfg(any(windows, test))]
+pub fn remove_running(folder: &Path, exe: &Path, parked: &Path) -> io::Result<()> {
+    remove(parked);
+    if std::fs::rename(exe, parked).is_ok() {
+        return std::fs::remove_dir_all(folder);
+    }
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if Some(entry.file_name().as_os_str()) != exe.file_name() {
+            remove(&entry.path());
+        }
+    }
+    Ok(())
+}
+
 /// The `.app` around an executable in `Contents/MacOS`, on a Mac.
 fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
@@ -135,6 +152,33 @@ mod tests {
         remove(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn running_program_moves_out_and_its_folder_goes() {
+        let dir = scratch("running");
+        let (folder, parked) = (dir.join("notchbase"), dir.join("parked.exe"));
+        std::fs::create_dir_all(folder.join("tools")).unwrap();
+        std::fs::write(folder.join("notchbase.exe"), b"app").unwrap();
+        std::fs::write(folder.join("config.json"), b"{}").unwrap();
+        std::fs::write(&parked, b"an earlier one").unwrap();
+        remove_running(&folder, &folder.join("notchbase.exe"), &parked).unwrap();
+        assert!(!folder.exists());
+        assert_eq!(std::fs::read(&parked).unwrap(), b"app");
+        remove(&dir);
+    }
+
+    #[test]
+    fn program_that_cannot_move_stays_alone() {
+        let dir = scratch("stuck");
+        let folder = dir.join("notchbase");
+        std::fs::create_dir_all(folder.join("tools")).unwrap();
+        std::fs::write(folder.join("notchbase.exe"), b"app").unwrap();
+        std::fs::write(folder.join("config.json"), b"{}").unwrap();
+        remove_running(&folder, &folder.join("notchbase.exe"), &dir.join("no").join("such").join("place.exe")).unwrap();
+        let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(left, ["notchbase.exe"]);
+        remove(&dir);
     }
 
     #[test]

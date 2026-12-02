@@ -5,13 +5,11 @@ mod registry;
 mod shortcut;
 
 use std::io;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-use notchbase_release::install::{CREATE_NO_WINDOW, DISPLAY_VERSION, UNINSTALL_KEY};
+use notchbase_release::install::{DISPLAY_VERSION, UNINSTALL_KEY};
 
-use super::location::{Target, copy_tree};
+use super::location::{Target, copy_tree, remove_running};
 use registry::Data;
 
 pub(super) const INSTALL_HINT: &str = "Add it to Start and open it at login";
@@ -20,6 +18,8 @@ const NAME: &str = "notchbase";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const START_MENU: &str = r"Microsoft\Windows\Start Menu\Programs";
 const KIB: u64 = 1024;
+/// Where the uninstalled program moves itself, in the temp folder Windows cleans. The next uninstall replaces it.
+const PARKED: &str = "notchbase-uninstalled.exe";
 
 pub(super) fn destination(_current: &Target) -> io::Result<Target> {
     let exe = notchbase_release::install::windows_destination();
@@ -85,20 +85,11 @@ pub(super) fn set_login_item(target: &Target, on: bool) -> io::Result<()> {
     }
 }
 
-/// Windows won't delete a running program's folder, so cmd does it once this process has gone.
+/// Windows won't delete a running program, but it will move one, so this one moves out of its folder and the folder
+/// goes now. Nothing is left to run after this process exits, no script and no shell.
 pub(super) fn remove_after_exit(path: &Path) -> io::Result<()> {
-    Command::new("cmd")
-        // cmd has its own quoting rules, so the script goes over exactly as written.
-        .raw_arg(removal_script(path))
-        .current_dir(std::env::temp_dir())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map(drop)
-}
-
-/// `ping -n 3` waits about two seconds, long enough for this process to exit, before `rmdir` runs.
-fn removal_script(path: &Path) -> String {
-    format!("/s /c \"ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{}\"\"", path.display())
+    let exe = std::env::current_exe()?;
+    remove_running(path, &exe, &std::env::temp_dir().join(PARKED))
 }
 
 pub(super) fn desktop_shortcut(home: &Target, on: bool) -> io::Result<()> {
@@ -118,17 +109,4 @@ fn desktop() -> io::Result<PathBuf> {
 fn start_menu() -> io::Result<PathBuf> {
     let roaming = std::env::var_os("APPDATA").ok_or_else(|| io::Error::other("Couldn't find the Start menu"))?;
     Ok(PathBuf::from(roaming).join(START_MENU).join(format!("{NAME}.lnk")))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cmd_removes_leftover_after_a_wait() {
-        let script = removal_script(Path::new(r"C:\Users\some one\AppData\Local\Programs\notchbase"));
-        let expected =
-            r#"/s /c "ping -n 3 127.0.0.1 >nul & rmdir /s /q "C:\Users\some one\AppData\Local\Programs\notchbase"""#;
-        assert_eq!(script, expected);
-    }
 }

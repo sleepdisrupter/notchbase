@@ -112,6 +112,7 @@ This skill does two jobs:
 - The installer downloads the newest release every time it runs, so one installer build stays current.
 - Updates are checked 3 seconds after start, every 3 minutes, and when the notch opens (at most once a minute). With `updates.automatic` on they install once the notch has been idle for 20 seconds. Updates keep `config.json` and the tools folder beside the app.
 - Uninstalling removes the app's folder, but first copies the `config.json` and `tools` folder beside the app into `kept-settings` in the data folder, and installing again brings them back. The rest of the data folder (shelf, assistant data, tool data, plugins) stays. On macOS this needs `notchbase --uninstall`; dragging the app to the Trash takes `config.json` with it.
+- An antivirus flagging the Windows build (Kaspersky's `UDS:Trojan-PSW.Win64.Stealer`, for one) is a false positive from cloud reputation: new unsigned files that hook keys and read the browser's address bar look like spyware. Restore it from quarantine, exclude `%LOCALAPPDATA%\Programs\notchbase`, and report the file to the vendor (`references/Installing.md`, Antivirus warnings).
 
 **Alerts**
 - The webhook listens only on `127.0.0.1` (not `::1`), port `47832` by default. Any local program can send alerts unless a `token` is set, and the token is set in `config.json` only. Web pages can't reach it. To send from another machine, tunnel over SSH.
