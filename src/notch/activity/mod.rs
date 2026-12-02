@@ -21,7 +21,7 @@ use crate::ui::{font, motion};
 
 use super::geometry::Geometry;
 use super::moves::transition::Motion;
-use super::notice::{ISLAND_H, ToolNotice};
+use super::notice::{ISLAND_H, ToolNotice, throttle};
 use super::{Mode, Notch};
 use device::DeviceNotice;
 use volume::Indicator;
@@ -74,6 +74,15 @@ impl ActivityKind {
 
     fn rings(&self) -> bool {
         matches!(self, Self::Tool(notice) if notice.node.alarm)
+    }
+
+    /// What may push what aside: a ringing alarm above everything, then a throttle notice, then everything else.
+    fn rank(&self) -> u8 {
+        match self {
+            _ if self.rings() => 2,
+            Self::Tool(notice) if notice.slot == throttle::SLOT => 1,
+            _ => 0,
+        }
     }
 
     fn pops(&self) -> bool {
@@ -174,7 +183,7 @@ impl Lane {
 
 impl Notch {
     pub(super) fn start_activity(&mut self, kind: ActivityKind, now: Instant) {
-        if self.preview.is_some() || self.alarm_holds_against(&kind) {
+        if self.preview.is_some() || self.holds_against(&kind) {
             return;
         }
         let shown = self.activity_shown();
@@ -222,12 +231,14 @@ impl Notch {
     }
 
     /// A ringing alarm isn't pushed aside by a lesser activity (a volume change, another tool's notice): only its own
-    /// tool or another alarm takes its place.
-    fn alarm_holds_against(&self, next: &ActivityKind) -> bool {
-        let Some(ActivityKind::Tool(ringing)) = self.activity.kind.as_ref().filter(|_| self.rings()) else {
+    /// tool or another alarm takes its place. A throttle notice likewise holds against everything but an alarm and a
+    /// newer throttle notice, for the 10 seconds it shows.
+    fn holds_against(&self, next: &ActivityKind) -> bool {
+        let Some(ActivityKind::Tool(shown)) = self.activity.kind.as_ref().filter(|_| self.activity.is_live()) else {
             return false;
         };
-        !next.rings() && !matches!(next, ActivityKind::Tool(notice) if notice.slot == ringing.slot)
+        let shown_rank = self.activity.kind.as_ref().map_or(0, ActivityKind::rank);
+        shown_rank > next.rank() && !matches!(next, ActivityKind::Tool(notice) if notice.slot == shown.slot)
     }
 
     /// Whether an alarm is up, seen or not: its sound plays even while the panel is open over it.
@@ -705,6 +716,35 @@ mod tests {
         own.slot = ToolSlot(1);
         n.start_activity(ActivityKind::Tool(own), t0);
         assert!(!n.rings(), "its own tool can replace it");
+    }
+
+    #[test]
+    fn throttle_notice_outranks_all_but_an_alarm() {
+        let mut n = island();
+        let t0 = Instant::now();
+        let mut throttled = sample_notice(10_000);
+        throttled.slot = throttle::SLOT;
+        n.start_activity(ActivityKind::Tool(throttled.clone()), t0);
+        n.show_message("Copied");
+        n.show_volume(0.4, false);
+        n.start_activity(ActivityKind::Tool(sample_notice(2_000)), t0);
+        assert!(
+            matches!(&n.activity.kind, Some(ActivityKind::Tool(notice)) if notice.slot == throttle::SLOT),
+            "{:?}",
+            n.activity.kind
+        );
+        let mut back = sample_notice(10_000);
+        back.slot = throttle::SLOT;
+        back.node.duration_ms = 9_000;
+        n.start_activity(ActivityKind::Tool(back), t0);
+        assert!(matches!(&n.activity.kind, Some(ActivityKind::Tool(notice)) if notice.node.duration_ms == 9_000));
+        n.start_activity(alarm(3), t0);
+        assert!(n.rings(), "the timer's alarm comes first");
+        n.start_activity(ActivityKind::Tool(throttled), t0);
+        assert!(n.rings(), "and a throttle notice doesn't push it aside");
+        n.activity.until = None;
+        n.start_activity(ActivityKind::Tool(sample_notice(2_000)), t0);
+        assert!(matches!(&n.activity.kind, Some(ActivityKind::Tool(notice)) if notice.slot == sample_notice(0).slot));
     }
 
     #[test]
