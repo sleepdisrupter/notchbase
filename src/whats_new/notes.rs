@@ -79,7 +79,21 @@ const STILL: &str = "Your other displays stay still meanwhile";
 const TILES: &str = "Each tile shows how things are set now";
 const SEARCHED: &str = "Type a word and switch it right there";
 
+const HEAT: &str = "Stats graphs CPU and GPU heat for two minutes";
+#[cfg(target_os = "macos")]
+const COOLS: &str = "A notice when this Mac slows down to cool off";
+#[cfg(not(target_os = "macos"))]
+const COOLS: &str = "A notice when this PC slows down to cool off";
+
 pub(super) static NOTES: &[Release] = &[
+    Release {
+        version: "0.36.1",
+        picture: None,
+        changes: &[
+            Change { glyph: Glyph::Gauge, title: "Temperature monitor", caption: HEAT },
+            Change { glyph: Glyph::Bell, title: "Throttle monitor", caption: COOLS },
+        ],
+    },
     Release {
         version: "0.34.0",
         picture: None,
