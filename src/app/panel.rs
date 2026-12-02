@@ -81,6 +81,7 @@ impl Panel {
             haptics: config.notch.haptics,
             dodge_menus: config.notch.dodge_menus,
             snap_windows: config.snap.enabled,
+            throttle_notices: config.stats.throttle_notices,
             lock_screen: config.notch.lock_screen,
             app,
             dock: self.dock.view(),

@@ -76,6 +76,7 @@ pub enum Action {
     Dock(super::DockChange),
     SetDodgeMenus(bool),
     SetSnapWindows(bool),
+    SetThrottleNotices(bool),
     FindQuery(String),
     FindShown(bool),
     FindPick(Pick),

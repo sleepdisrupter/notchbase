@@ -347,11 +347,13 @@ impl MediaConfig {
 #[serde(default)]
 pub struct StatsConfig {
     pub refresh_ms: u64,
+    /// A short notice in the notch when the computer starts throttling and when it's back at full speed.
+    pub throttle_notices: bool,
 }
 
 impl Default for StatsConfig {
     fn default() -> Self {
-        Self { refresh_ms: 1000 }
+        Self { refresh_ms: 1000, throttle_notices: true }
     }
 }
 

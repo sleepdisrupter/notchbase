@@ -199,6 +199,7 @@ fn popups_summary(data: &PanelData) -> String {
         .filter(|row| row.on(data))
         .map(|row| match row {
             NotchRow::Brightness => "brightness",
+            NotchRow::Throttle => "throttling",
             _ => "volume",
         })
         .collect();
@@ -206,7 +207,7 @@ fn popups_summary(data: &PanelData) -> String {
         [] => "Off".to_owned(),
         [only] if notch::POPUPS.len() > 1 => format!("{} only", capitalized(only)),
         [only] => format!("{} on", capitalized(only)),
-        all => capitalized(&all.join(" and ")),
+        [rest @ .., last] => capitalized(&format!("{} and {last}", rest.join(", "))),
     }
 }
 

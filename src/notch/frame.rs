@@ -211,6 +211,8 @@ mod tests {
                 Preview::StatsApps,
                 Preview::StatsDisk,
                 Preview::Copied,
+                Preview::Throttled,
+                Preview::Unthrottled,
                 Preview::Shot,
                 Preview::Message,
                 Preview::Shelf,

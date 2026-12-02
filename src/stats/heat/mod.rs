@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
-use super::lock;
+use super::{Wake, lock};
 
 /// How often a reading is taken.
 pub const HEAT_EVERY: Duration = Duration::from_secs(2);
@@ -44,6 +44,16 @@ pub enum Pressure {
     Critical,
 }
 
+impl Pressure {
+    fn how_much(self) -> &'static str {
+        match self {
+            Pressure::Nominal | Pressure::Moderate => "a little",
+            Pressure::Heavy => "a lot",
+            Pressure::Critical => "hard",
+        }
+    }
+}
+
 /// What the computer says about its speed limit.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Limit {
@@ -60,6 +70,15 @@ pub enum Limit {
 impl Limit {
     pub fn is_known(self) -> bool {
         self != Limit::Unknown
+    }
+
+    /// "Throttled 22%" or "Throttled a lot", while throttled.
+    pub fn throttled_words(self) -> Option<String> {
+        match self {
+            Limit::Speed(speed) if self.throttled() => Some(format!("Throttled {:.0}%", (1.0 - speed) * 100.0)),
+            Limit::Pressure(pressure) if self.throttled() => Some(format!("Throttled {}", pressure.how_much())),
+            _ => None,
+        }
     }
 
     pub fn throttled(self) -> bool {
@@ -96,10 +115,48 @@ fn average(readings: impl IntoIterator<Item = f32>) -> Option<f32> {
     (count > 0).then(|| sum / count as f32)
 }
 
+/// The computer started or stopped slowing itself down, with the reading that said so.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Throttle {
+    Started(Heat),
+    Ended(Heat),
+}
+
+/// Throttling ends only after this many readings in a row at full speed (20 seconds), so a computer that hovers at
+/// its limit makes one start and one end rather than a notice every few seconds.
+const CALM_FOR: usize = 10;
+
+/// Turns readings into starts and ends of throttling.
+#[derive(Default)]
+struct Tracker {
+    throttled: bool,
+    calm: usize,
+}
+
+impl Tracker {
+    fn observe(&mut self, heat: Heat) -> Option<Throttle> {
+        if heat.limit.throttled() {
+            self.calm = 0;
+            return (!std::mem::replace(&mut self.throttled, true)).then_some(Throttle::Started(heat));
+        }
+        if !self.throttled || !heat.limit.is_known() {
+            return None;
+        }
+        self.calm += 1;
+        if self.calm < CALM_FOR {
+            return None;
+        }
+        (self.throttled, self.calm) = (false, 0);
+        Some(Throttle::Ended(heat))
+    }
+}
+
 #[derive(Default)]
 struct Log {
     readings: VecDeque<Heat>,
     version: u64,
+    /// The latest start or end nobody has taken yet.
+    change: Option<Throttle>,
 }
 
 pub(super) struct HeatLog {
@@ -108,10 +165,11 @@ pub(super) struct HeatLog {
 }
 
 impl HeatLog {
-    pub(super) fn spawn() -> Self {
+    /// Starts the thread. `wake` is called only when throttling starts or ends.
+    pub(super) fn spawn(wake: Wake) -> Self {
         let shared = Arc::new(Mutex::new(Log::default()));
         let log = Arc::downgrade(&shared);
-        let _ = thread::Builder::new().name("notchbase-heat".into()).spawn(move || run(&log));
+        let _ = thread::Builder::new().name("notchbase-heat".into()).spawn(move || run(&log, &wake));
         Self { shared, seen: 0 }
     }
 
@@ -129,10 +187,16 @@ impl HeatLog {
         self.seen = log.version;
         Some(log.readings.iter().copied().collect())
     }
+
+    /// The latest start or end of throttling, once.
+    pub(super) fn take_change(&mut self) -> Option<Throttle> {
+        lock(&self.shared).change.take()
+    }
 }
 
-fn run(log: &Weak<Mutex<Log>>) {
+fn run(log: &Weak<Mutex<Log>>, wake: &Wake) {
     let Some(mut reader) = imp::Reader::open() else { return };
+    let mut tracker = Tracker::default();
     loop {
         let heat = reader.read();
         let Some(log) = log.upgrade() else { return };
@@ -140,8 +204,18 @@ fn run(log: &Weak<Mutex<Log>>) {
             // Nothing to report on this computer.
             return;
         }
-        push(&mut lock(&log), heat);
+        let change = tracker.observe(heat);
+        {
+            let mut log = lock(&log);
+            push(&mut log, heat);
+            if change.is_some() {
+                log.change = change;
+            }
+        }
         drop(log);
+        if change.is_some() {
+            wake();
+        }
         thread::sleep(HEAT_EVERY);
     }
 }
@@ -178,6 +252,39 @@ mod tests {
         assert_eq!(heat.take(), None);
     }
 
+    fn limited(limit: Limit) -> Heat {
+        Heat { cpu: Some(80.0), gpu: None, limit }
+    }
+
+    #[test]
+    fn throttling_starts_at_once_and_ends_after_a_calm_spell() {
+        let mut tracker = Tracker::default();
+        let full = limited(Limit::Pressure(Pressure::Nominal));
+        let heavy = limited(Limit::Pressure(Pressure::Heavy));
+        assert_eq!(tracker.observe(full), None, "full speed from the start says nothing");
+        assert_eq!(tracker.observe(heavy), Some(Throttle::Started(heavy)));
+        assert_eq!(tracker.observe(limited(Limit::Pressure(Pressure::Critical))), None, "still the same spell");
+        for _ in 1..CALM_FOR {
+            assert_eq!(tracker.observe(full), None);
+        }
+        assert_eq!(tracker.observe(heavy), None, "a short calm doesn't end it");
+        for _ in 1..CALM_FOR {
+            assert_eq!(tracker.observe(full), None);
+        }
+        assert_eq!(tracker.observe(limited(Limit::Unknown)), None, "an empty reading neither ends nor counts");
+        assert_eq!(tracker.observe(full), Some(Throttle::Ended(full)));
+        assert_eq!(tracker.observe(full), None);
+        assert_eq!(tracker.observe(heavy), Some(Throttle::Started(heavy)));
+    }
+
+    #[test]
+    fn changes_are_taken_once() {
+        let mut heat = HeatLog::pinned();
+        lock(&heat.shared).change = Some(Throttle::Ended(Heat::default()));
+        assert_eq!(heat.take_change(), Some(Throttle::Ended(Heat::default())));
+        assert_eq!(heat.take_change(), None);
+    }
+
     #[test]
     fn throttled_means_held_back() {
         assert!(!Limit::Unknown.throttled());
@@ -186,6 +293,9 @@ mod tests {
         assert!(Limit::Speed(0.78).throttled());
         assert!(!Limit::Pressure(Pressure::Nominal).throttled());
         assert!(Limit::Pressure(Pressure::Moderate).throttled());
+        assert_eq!(Limit::Speed(0.78).throttled_words().as_deref(), Some("Throttled 22%"));
+        assert_eq!(Limit::Pressure(Pressure::Heavy).throttled_words().as_deref(), Some("Throttled a lot"));
+        assert_eq!(Limit::Pressure(Pressure::Nominal).throttled_words(), None);
     }
 
     #[test]

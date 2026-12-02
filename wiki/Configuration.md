@@ -77,7 +77,8 @@ This is the file a first run writes on Windows with the built-in tools. Plugins 
     "poll_ms": 800
   },
   "stats": {
-    "refresh_ms": 1000
+    "refresh_ms": 1000,
+    "throttle_notices": true
   },
   "assistant": {
     "enabled": true,
@@ -287,6 +288,7 @@ Tool notices set their own duration in code (see [Surfaces](tools/Surfaces.md#no
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `stats.refresh_ms` | `1000` | How often the Stats tab refreshes. Values under 250 are treated as 250 |
+| `stats.throttle_notices` | `true` | Show a small notice in the notch for 10 seconds when the computer starts throttling (slowing itself down to cool off) and when it's back at full speed. **Settings › Popups › Throttle notices**. See [Stats](Stats.md#heat-statsheat) |
 
 ### assistant
 

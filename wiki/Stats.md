@@ -49,6 +49,10 @@ A `Heat` is the CPU and GPU temperature in °C, each optional, and a `Limit`: `S
   - Throttling is `\Processor Information(_Total)\% Performance Limit`: 100 at full speed, lower while heat or power hold the processor back.
 - Other systems report nothing.
 
+### Throttle notices
+
+The heat thread also turns readings into starts and ends of throttling (`Tracker`, `Throttle::Started` and `Throttle::Ended`). Throttling starts with the first throttled reading. It ends only after 10 readings in a row (20 seconds) at full speed, so a computer that hovers at its limit makes one start and one end instead of a notice every few seconds; a reading with no speed limit at all neither ends nor counts. Only a start or an end calls the app's wake closure. The app takes the change every frame, whatever page shows (`Stats::throttle_change`, `App::sync_throttle`), and when `stats.throttle_notices` is on it shows a small notice in the notch for 10 seconds (`notch/notice/throttle.rs`, slot `u16::MAX - 9`): an orange gauge with "Throttled" beside a camera, or "Throttled a lot, CPU 84°" on an island ("Throttled 22%" on Windows), and a green gauge with "Full speed", or "Back to full speed, CPU 71°". Turning the setting off takes away a notice that is showing. The previews `throttled` and `unthrottled` show them.
+
 ## Plan usage
 
 Both trackers produce a `PlanUsage`:

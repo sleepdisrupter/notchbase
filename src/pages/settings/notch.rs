@@ -12,6 +12,7 @@ use crate::system::brightness;
 pub(super) enum NotchRow {
     Volume,
     Brightness,
+    Throttle,
     Displays,
     Edge,
     Keys,
@@ -26,7 +27,8 @@ pub(super) enum NotchRow {
 
 use NotchRow::*;
 
-pub(super) const POPUPS: &[NotchRow] = if brightness::SUPPORTED { &[Volume, Brightness] } else { &[Volume] };
+pub(super) const POPUPS: &[NotchRow] =
+    if brightness::SUPPORTED { &[Volume, Brightness, Throttle] } else { &[Volume, Throttle] };
 #[cfg(target_os = "macos")]
 pub(super) const NOTCH: &[NotchRow] = &[Displays, Edge, Keys, Menus, LockScreen, Haptics];
 #[cfg(not(target_os = "macos"))]
@@ -43,6 +45,7 @@ impl NotchRow {
         match self {
             Volume => "Volume indicator",
             Brightness => "Brightness indicator",
+            Throttle => "Throttle notices",
             Displays => "All displays",
             Edge => "Wake at the top edge",
             Keys => "Move away for keys and clicks",
@@ -57,6 +60,7 @@ impl NotchRow {
         match self {
             Volume => VOLUME_DETAIL,
             Brightness => "Replaces the macOS brightness popup",
+            Throttle => "A short notice when it slows down to cool off, and when it's back",
             Displays => "Show an island on every screen",
             Edge => "Wakes only when the pointer hits the top",
             Keys => "Slides aside for a held key or a click beside it",
@@ -71,6 +75,7 @@ impl NotchRow {
         match self {
             Volume => "sound audio media music popup hud",
             Brightness => "screen display light popup hud",
+            Throttle => "temperature heat hot thermal throttling cpu slow speed",
             Displays => "screens monitors external island",
             Edge => "hover open pointer mouse",
             Keys => "keyboard dodge hide",
@@ -85,6 +90,7 @@ impl NotchRow {
         match self {
             Volume => "volume",
             Brightness => "brightness",
+            Throttle => "throttle",
             Displays => "displays",
             Edge => "edge",
             Keys => "keys",
@@ -99,6 +105,7 @@ impl NotchRow {
         match self {
             Volume => data.volume_indicator,
             Brightness => data.brightness_indicator,
+            Throttle => data.throttle_notices,
             Displays => data.all_displays,
             Edge => data.wake_at_edge,
             Keys => data.flee_from_keys,
@@ -113,6 +120,7 @@ impl NotchRow {
         match self {
             Volume => Action::SetVolumeIndicator(on),
             Brightness => Action::SetBrightnessIndicator(on),
+            Throttle => Action::SetThrottleNotices(on),
             Displays => Action::SetAllDisplays(on),
             Edge => Action::SetWakeAtEdge(on),
             Keys => Action::SetFleeFromKeys(on),
@@ -141,7 +149,7 @@ mod tests {
 
     #[test]
     fn each_row_sets_its_own_switch() {
-        let rows = [Volume, Brightness, Displays, Edge, Keys, Menus, LockScreen, Haptics, Layouts];
+        let rows = [Volume, Brightness, Throttle, Displays, Edge, Keys, Menus, LockScreen, Haptics, Layouts];
         let mut keys: Vec<&str> = rows.iter().map(|row| row.key()).collect();
         keys.dedup();
         assert_eq!(keys.len(), rows.len());
@@ -153,6 +161,8 @@ mod tests {
     #[test]
     fn platform_keeps_its_own_rows() {
         assert_eq!(POPUPS.contains(&Brightness), brightness::SUPPORTED);
+        assert!(POPUPS.contains(&Throttle));
+        assert_eq!(Throttle.set(false), Action::SetThrottleNotices(false));
         assert_eq!(NOTCH.contains(&Haptics), cfg!(target_os = "macos"));
         assert_eq!(WINDOWS, [Layouts]);
     }

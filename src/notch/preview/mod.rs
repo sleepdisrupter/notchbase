@@ -74,6 +74,8 @@ pub(super) enum Preview {
     StatsApps,
     StatsDisk,
     Copied,
+    Throttled,
+    Unthrottled,
     Shot,
     Recording,
     Recorded,
@@ -171,6 +173,8 @@ impl Preview {
             "stats-apps" | "apps" => Self::StatsApps,
             "stats-disk" | "storage" => Self::StatsDisk,
             "copied" => Self::Copied,
+            "throttled" => Self::Throttled,
+            "unthrottled" => Self::Unthrottled,
             "shot" => Self::Shot,
             "recording" => Self::Recording,
             "recorded" => Self::Recorded,
@@ -264,6 +268,8 @@ impl Notch {
             | Preview::AgentsEmpty
             | Preview::AgentsMany => self.pin_page(preview.page().unwrap_or(Page::Tools)),
             Preview::Copied => self.pin_notice(sample_copied()),
+            Preview::Throttled => self.pin_notice(sample_throttle(true)),
+            Preview::Unthrottled => self.pin_notice(sample_throttle(false)),
             Preview::Shot => self.pin_notice(sample_shot()),
             Preview::Recorded => self.pin_notice(sample_recorded()),
             Preview::Alert => self.pin_notice(sample_alert()),
@@ -448,6 +454,17 @@ impl Notch {
 pub(super) fn sample_copied() -> NoticeNode {
     let swatches = adaptive(swatch(SAMPLE_COLOR).size(18.0), swatch(SAMPLE_COLOR).size(20.0));
     Notice::new(swatches, text(SAMPLE_COLOR.hex()).value()).pop().into_node()
+}
+
+fn sample_throttle(started: bool) -> NoticeNode {
+    use crate::stats::{Heat, Limit, Pressure, Throttle};
+    let heat = |cpu: f32, pressure| Heat { cpu: Some(cpu), gpu: Some(cpu - 12.0), limit: Limit::Pressure(pressure) };
+    let change = if started {
+        Throttle::Started(heat(84.0, Pressure::Heavy))
+    } else {
+        Throttle::Ended(heat(71.0, Pressure::Nominal))
+    };
+    crate::notch::notice::throttle::notice(change)
 }
 
 fn sample_update() -> NotificationView {

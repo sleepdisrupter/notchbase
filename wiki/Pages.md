@@ -190,7 +190,7 @@ A 40-point **Search settings** field, then the tiles two to a row, 62 points tal
 
 | Tile | Second line | Opens |
 | --- | --- | --- |
-| **Popups** | which popups the notch replaces ("Volume and brightness", "Volume only", "Off") | Volume indicator, and on a Mac Brightness indicator |
+| **Popups** | which popups are on ("Volume, brightness and throttling", "Volume only", "Off") | Volume indicator, on a Mac Brightness indicator, and Throttle notices |
 | **Notch** | "4 of 6 on" | All displays, Wake at the top edge, Move away for keys and clicks, and on a Mac Make room for menus, Show on the lock screen and Haptics |
 | **Windows** | "Layouts on" or "Off" | Window layouts |
 | **Find** | "On · 1,204,311 items" or "Off" | Find files, Replace Spotlight (Replace the Start menu on Windows), What Find learned · Clear. See [Find](Find.md) |
@@ -210,6 +210,7 @@ The notch rows (`pages/settings/notch.rs`):
 | --- | --- |
 | **Volume indicator** | replaces the system volume and media popups (`volume.indicator`). See [Volume and Media Keys](Volume-and-Media-Keys.md) |
 | **Brightness indicator** | macOS only: replaces the system brightness popup (`brightness.indicator`). See [Volume and Media Keys](Volume-and-Media-Keys.md#brightness-keys) |
+| **Throttle notices** | a small notice for 10 seconds when the computer starts throttling and when it's back at full speed (`stats.throttle_notices`). See [Stats](Stats.md#heat-statsheat) |
 | **All displays** | shows an island on every screen (`displays.all`) |
 | **Wake at the top edge** | the island only wakes once the pointer hits the top of the screen, so browser tabs under it stay clickable; a Mac's real notch only opens with the pointer on the notch itself (`notch.wake_at_edge`). See [Notch](Notch.md) |
 | **Move away for keys and clicks** | the notch slides out from under the pointer while any key is held or a mouse press starts beside it (`notch.flee_from_keys`) |

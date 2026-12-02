@@ -99,6 +99,8 @@ impl App {
         self.sync_updates(event_loop, now);
         step!("sync_agents");
         self.sync_agents();
+        step!("sync_throttle");
+        self.sync_throttle();
         step!("sync_airdrops");
         self.sync_airdrops(now);
         step!("sync_launch");

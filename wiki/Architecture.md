@@ -191,7 +191,7 @@ App::handle(action)              calls into the services, updates config.json, t
   | `RefreshStats` | a manual usage refresh |
   | `ListApps`, `QuitApp` | which gauge the Stats page has unfolded (apps for CPU or Memory, storage for Disk), and quitting or force quitting an app |
   | `RevealPath` | show a file or folder from the storage list in Finder |
-  | `SetAssistant`, `SetQuestionsInNotch`, `SetVolumeIndicator`, `SetBrightnessIndicator`, `SetAllDisplays` | saving the core settings and applying them |
+  | `SetAssistant`, `SetQuestionsInNotch`, `SetVolumeIndicator`, `SetBrightnessIndicator`, `SetThrottleNotices`, `SetAllDisplays` | saving the core settings and applying them |
   | `Answer` | replying to an assistant prompt |
   | `ShelfRun`, `ShelfCancel`, `ShelfRemove`, `ShelfClear`, `ShelfReveal`, `DragOut` | the shelf |
   | `Media` | media controls |

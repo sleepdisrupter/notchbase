@@ -237,14 +237,13 @@ fn paint_line(
 fn summary(readings: &[Heat]) -> (String, Color32) {
     let now = readings.iter().rev().map(|h| h.limit).find(|l| l.is_known()).unwrap_or_default();
     let slowed = HEAT_EVERY * readings.iter().filter(|h| h.limit.throttled()).count() as u32;
-    let lead = match now {
-        Limit::Speed(speed) if now.throttled() => format!("Throttled {:.0}% now", (1.0 - speed) * 100.0),
-        Limit::Pressure(pressure) if now.throttled() => format!("Throttled {} now", how_much(pressure)),
-        _ if slowed.is_zero() && readings.len() >= HEAT_KEPT => {
+    let lead = match now.throttled_words() {
+        Some(words) => format!("{words} now"),
+        None if slowed.is_zero() && readings.len() >= HEAT_KEPT => {
             return ("Full speed for the last 2 min".into(), color::GREEN);
         }
-        _ if slowed.is_zero() => return ("Full speed".into(), color::GREEN),
-        _ => "Full speed now".into(),
+        None if slowed.is_zero() => return ("Full speed".into(), color::GREEN),
+        None => "Full speed now".into(),
     };
     let tint = if now == Limit::Pressure(Pressure::Critical) {
         color::RED
@@ -260,14 +259,6 @@ fn summary(readings: &[Heat]) -> (String, Color32) {
         format!("slowed {} of the last 2 min", span(slowed.as_secs()))
     };
     (format!("{lead}  ·  {rest}"), tint)
-}
-
-fn how_much(pressure: Pressure) -> &'static str {
-    match pressure {
-        Pressure::Nominal | Pressure::Moderate => "a little",
-        Pressure::Heavy => "a lot",
-        Pressure::Critical => "hard",
-    }
 }
 
 fn span(seconds: u64) -> String {

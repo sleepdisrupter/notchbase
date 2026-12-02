@@ -55,6 +55,7 @@ pub struct PanelData<'a> {
     pub haptics: bool,
     pub dodge_menus: bool,
     pub snap_windows: bool,
+    pub throttle_notices: bool,
     pub lock_screen: bool,
     pub app: AppView,
     pub dock: &'a DockView,

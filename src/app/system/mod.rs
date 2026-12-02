@@ -3,6 +3,7 @@
 
 mod bluetooth;
 mod calendar;
+mod throttle;
 mod volume;
 
 use std::time::Instant;

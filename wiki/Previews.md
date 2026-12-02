@@ -51,7 +51,7 @@ This makes previews safe to run next to your real notchbase.
 | `media-quiet` (or `nothing-playing`) | the open panel on the Media page with no song: the one-row "Nothing Playing" and the folded volume row |
 | `media-mixer` (or `media-expanded`) | the Media page with a sample song and the chevron open: the volume row, then the Output picker, Input and Apps |
 | `sound` | the open panel on the Sound page: the mixer alone, even without a Sound tab |
-| `stats` | the open panel on the Stats page, with a sample week under the usage card that never hit the limit (the gauges and the card itself show your real numbers) |
+| `stats` | the open panel on the Stats page, with a sample two minutes on the temperature card (warming up, throttled twice) and a sample week under the usage card that never hit the limit (the gauges and the usage card itself show your real numbers) |
 | `stats-apps` (or `apps`) | the Stats page with the CPU gauge chosen and a sample list of six apps under the gauges (monograms instead of icons, Finder without an x) |
 | `stats-disk` (or `storage`) | the Stats page with the Disk gauge chosen and a sample storage view: seven parts with a few items each on a 494 GB disk |
 | `stats-history` (or `usage-history`) | the Stats page with a heavier sample week: two days at 100%, one day without samples, "Hit the limit 2 days" |
@@ -72,6 +72,8 @@ This makes previews safe to run next to your real notchbase.
 | `copied` | the Pick Color notice: a popping swatch and `#3A7BFF` |
 | `shot` | the Screenshot notice: on an island a thumbnail, "Copied", `2560×1600` and the **Annotate** button tucked into the end of the capsule; on a notch the thumbnail and a green check in the left wing and **Annotate** in the right (the app also puts a sample thumbnail in the image store). Like everything in a pinned preview, the button takes no presses |
 | `recorded` | the Record Screen "Saved 0:42" notice with a green checkmark badge |
+| `throttled` | the throttle notice: an orange gauge badge and "Throttled" beside a camera, "Throttled a lot, CPU 84°" on an island |
+| `unthrottled` | the back-to-full-speed notice: a green gauge badge and "Full speed", or "Back to full speed, CPU 71°" |
 | `alert` | an Alerts banner: an orange bell badge beside "Deploy finished" with a line under it, shaking |
 | `recording` | the Record Screen live activity: a red dot and a timer at 0:42 and counting; the app also reports a recording in progress to tools, so the tile shows it too |
 | `drop` | the drop well with three files |

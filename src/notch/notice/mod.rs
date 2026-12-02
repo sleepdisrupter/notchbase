@@ -7,6 +7,7 @@ mod dismiss;
 pub mod dock_intro;
 #[cfg(test)]
 mod tests;
+pub mod throttle;
 pub mod whats_new;
 
 use egui::{Painter, Rect, Vec2, pos2, vec2};

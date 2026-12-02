@@ -278,6 +278,7 @@ impl Rig {
             haptics: true,
             dodge_menus: true,
             snap_windows: true,
+            throttle_notices: true,
             lock_screen: true,
             app: AppView {
                 installed: true,

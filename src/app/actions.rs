@@ -52,6 +52,7 @@ impl App {
             Action::Dock(change) => self.change_dock(&change),
             Action::SetDodgeMenus(on) => self.set_dodge_menus(on),
             Action::SetSnapWindows(on) => self.set_snap_windows(on),
+            Action::SetThrottleNotices(on) => self.set_throttle_notices(on),
             Action::SetLockScreen(on) => self.set_lock_screen(on),
             Action::AllowFullDiskAccess => self.allow_full_disk_access(),
             Action::SetAutoUpdate(on) => self.set_auto_update(on),

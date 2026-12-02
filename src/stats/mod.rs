@@ -13,7 +13,7 @@ use std::time::SystemTime;
 
 pub use apps::{AppUsage, LISTED, LISTS_APPS, Resource, top};
 pub use disk::{Item, Part, PartUsage, Storage};
-pub use heat::{HEAT_EVERY, HEAT_KEPT, Heat, Limit, Pressure};
+pub use heat::{HEAT_EVERY, HEAT_KEPT, Heat, Limit, Pressure, Throttle};
 pub use history::{DAYS, Day, UsageHistory, Week};
 pub use notchbase_usage::{PlanUsage, USAGE_STALE_AFTER, UsageWindow};
 
@@ -82,7 +82,7 @@ impl Stats {
         Self {
             snapshot: Snapshot::default(),
             sampler: Sampler::spawn(Arc::clone(&wake)),
-            heat: HeatLog::spawn(),
+            heat: HeatLog::spawn(Arc::clone(&wake)),
             disk: disk::Disk::new(Arc::clone(&wake)),
             history: History::open(Arc::clone(&wake), logs_history),
             codex: Codex::new(Arc::clone(&wake)),
@@ -171,6 +171,11 @@ impl Stats {
     pub fn pin_history(&mut self, history: UsageHistory) {
         self.history.pin(history);
         self.snapshot.history = history;
+    }
+
+    /// When the computer started or stopped throttling since the last call. Read every frame, whatever page shows.
+    pub fn throttle_change(&mut self) -> Option<Throttle> {
+        self.heat.take_change()
     }
 
     /// Shows fixed temperatures, for previews.
