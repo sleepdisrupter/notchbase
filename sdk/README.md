@@ -7,7 +7,7 @@ To build a tool outside this repository, start with the tools kit in [KIT.md](KI
 Most tools only need `use notchbase_sdk::prelude::*;`. The main pieces:
 
 - `Tool` is the trait you implement: `manifest`, `init` and `update`, and if you want them `subscriptions`, `tile`, `page` and `live`. `Context` is what `init` gets, and `Settings` your saved settings.
-- `Element` builds a view (`row`, `column`, `text`, `button`, `toggle`, `slider`, `list`, `canvas`, `image` and more), and `Tile`, `Live` and `Notice` are the places a tool shows up. `draw` paints inside a `canvas`.
+- `Element` builds a view (`row`, `column`, `text`, `button`, `toggle`, `slider`, `list`, `canvas`, `image` and more; `swap(id, key, child)` cross-fades to a new child, and glides to its size, when `key` changes), and `Tile`, `Live` and `Notice` are the places a tool shows up. `draw` paints inside a `canvas`.
 - `Command` is what `update` returns, from `none` and `batch` to host requests like `notify`, `copy_text`, `capture_screen`, `fetch` or `write_file`. `Emitter` sends messages back from a `Command::spawn` task.
 - `Subscription` is what a tool listens to: timers, shortcuts, settings, media, the notch, the calendar, power, downloads and more.
 - `export!(MyTool)` exports the plugin, as a native library or as WebAssembly for a portable build.

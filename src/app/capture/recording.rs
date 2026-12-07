@@ -10,13 +10,17 @@ use winit::event_loop::ActiveEventLoop;
 
 use crate::app::App;
 use crate::capture::CaptureMode;
-use crate::record::{Options, Region, Saved};
+use crate::record::{Options, Recorder, Region, Saved};
 
 const PREVIEWED_FOR: Duration = Duration::from_secs(42);
 
 impl App {
     pub(in crate::app) fn record_for(&mut self, event_loop: &ActiveEventLoop, options: RecordingOptions) {
         if self.recorder.is_busy() || self.choosing_area() {
+            return;
+        }
+        if let Err(error) = Recorder::available() {
+            self.tools.announce_recording(RecordingUpdate::Failed { error });
             return;
         }
         self.recording_options = Some(options);
@@ -41,6 +45,7 @@ impl App {
     }
 
     pub(in crate::app) fn sync_screen_recording(&mut self) {
+        self.sync_instant_replay();
         match self.recorder.poll() {
             Some(Ok(saved)) => self.recording_saved(saved),
             Some(Err(error)) => self.tools.announce_recording(RecordingUpdate::Failed { error }),

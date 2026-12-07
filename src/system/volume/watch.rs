@@ -13,8 +13,7 @@ use super::steps::{Steps, after, apply, brighten};
 use super::tap::TapState;
 use super::{BrightnessPress, Key, KeyPress, Level, MediaKey, Reading};
 
-const WATCH_EVERY: Duration = Duration::from_millis(30);
-const RESTING: Duration = Duration::from_millis(250);
+const FALLBACK_EVERY: Duration = Duration::from_millis(30);
 const RETRY_KEYS: Duration = Duration::from_secs(3);
 const BRIGHTNESS_STEPS: Steps = Steps { coarse: 16.0, fine: 64.0 };
 
@@ -22,7 +21,6 @@ const BRIGHTNESS_STEPS: Steps = Steps { coarse: 16.0, fine: 64.0 };
 struct Shared {
     enabled: AtomicBool,
     brightness_enabled: AtomicBool,
-    stop: AtomicBool,
     seq: AtomicU64,
     latest: Mutex<Option<Level>>,
     brightness: Mutex<Option<f32>>,
@@ -40,6 +38,7 @@ impl Shared {
 pub struct Volume {
     shared: Arc<Shared>,
     seen: u64,
+    events: mpsc::Sender<Event>,
 }
 
 impl Volume {
@@ -47,16 +46,26 @@ impl Volume {
         let shared = Arc::new(Shared::default());
         shared.enabled.store(enabled, Ordering::Relaxed);
         let watching = shared.clone();
-        let _ = std::thread::Builder::new().name("notchbase-volume".into()).spawn(move || watch(&watching));
-        Self { shared, seen: 0 }
+        let (events, incoming) = mpsc::channel();
+        let sender = events.clone();
+        let _ = std::thread::Builder::new().name("notchbase-volume".into()).spawn(move || {
+            watch(&watching, &sender, incoming);
+        });
+        Self { shared, seen: 0, events }
     }
 
     pub fn set_enabled(&self, on: bool) {
-        self.shared.enabled.store(on, Ordering::Relaxed);
+        self.set(&self.shared.enabled, on);
     }
 
     pub fn set_brightness_enabled(&self, on: bool) {
-        self.shared.brightness_enabled.store(on, Ordering::Relaxed);
+        self.set(&self.shared.brightness_enabled, on);
+    }
+
+    fn set(&self, setting: &AtomicBool, on: bool) {
+        if setting.swap(on, Ordering::AcqRel) != on {
+            let _ = self.events.send(Event::Settings);
+        }
     }
 
     pub fn claim_media(&self, on: bool) {
@@ -83,57 +92,115 @@ impl Volume {
 
 impl Drop for Volume {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
+        let _ = self.events.send(Event::Stop);
     }
 }
 
-fn watch(shared: &Shared) {
-    let (sender, keys) = mpsc::channel();
-    let mut output = Output::open();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Event {
+    Key(Key),
+    Output,
+    Settings,
+    Stop,
+}
+
+#[derive(Default)]
+struct Batch {
+    output: bool,
+    stop: bool,
+    keys: Vec<Key>,
+}
+
+impl Batch {
+    fn new(events: impl Iterator<Item = Event>) -> Self {
+        let mut batch = Self::default();
+        for event in events {
+            match event {
+                Event::Key(key) => batch.keys.push(key),
+                Event::Output => batch.output = true,
+                Event::Settings => {}
+                Event::Stop => {
+                    batch.stop = true;
+                    break;
+                }
+            }
+        }
+        batch
+    }
+}
+
+fn watch(shared: &Shared, sender: &mpsc::Sender<Event>, incoming: mpsc::Receiver<Event>) {
+    let mut output = None;
     let mut display = Display::open();
     let mut detector = Detector::default();
     let mut tap: Option<KeyTap> = None;
     let mut retry_at = Instant::now();
-    while !shared.stop.load(Ordering::Relaxed) {
-        let volume_on = shared.enabled.load(Ordering::Relaxed);
-        let brightness_on = shared.brightness_enabled.load(Ordering::Relaxed) && display.is_adjustable();
+    let mut fallback_at = None;
+    let mut next = None;
+    loop {
+        let batch = Batch::new(next.into_iter().chain(incoming.try_iter()));
+        if batch.stop {
+            return;
+        }
+        let volume_on = shared.enabled.load(Ordering::Acquire);
+        let brightness_on = shared.brightness_enabled.load(Ordering::Acquire) && display.is_adjustable();
         shared.tap.claim_volume(volume_on);
         shared.tap.claim_brightness(brightness_on);
-        if !volume_on && !brightness_on {
-            tap = None;
-            detector.settle(None);
-            keys.try_iter().for_each(drop);
-            std::thread::sleep(RESTING);
-            continue;
-        }
         let now = Instant::now();
-        if tap.is_none() && now >= retry_at {
+        let wants_tap = volume_on || brightness_on;
+        if !wants_tap {
+            tap = None;
+            retry_at = now;
+        } else if tap.is_none() && now >= retry_at {
             retry_at = now + RETRY_KEYS;
             tap = KeyTap::install(sender.clone(), shared.tap.clone()).ok();
         }
-        let pressed: Vec<Key> = keys.recv_timeout(WATCH_EVERY).ok().into_iter().chain(keys.try_iter()).collect();
+
         let (mut volume, mut brightness) = (Vec::new(), Vec::new());
-        for key in pressed {
+        for key in batch.keys {
             match key {
-                Key::Volume(press) => volume.push(press),
-                Key::Media(media) => shared.media.lock().unwrap_or_else(PoisonError::into_inner).push(media),
-                Key::Brightness(press) => brightness.push(press),
+                Key::Volume(press) if volume_on => volume.push(press),
+                Key::Brightness(press) if brightness_on => brightness.push(press),
+                Key::Media(media) if wants_tap => {
+                    shared.media.lock().unwrap_or_else(PoisonError::into_inner).push(media)
+                }
+                _ => {}
             }
         }
         if let Some(level) = dim(&mut display, &brightness) {
             *shared.brightness.lock().unwrap_or_else(PoisonError::into_inner) = Some(level);
         }
-        if !volume_on {
+
+        if volume_on {
+            let read =
+                output.is_none() || batch.output || fallback_at.is_some_and(|at| now >= at) || !volume.is_empty();
+            let output = output.get_or_insert_with(|| Output::open(sender.clone()));
+            if read {
+                if let Some(level) = press(output, &mut detector, &volume) {
+                    shared.publish(level);
+                }
+                if let Some(level) = detector.observe(output.read()) {
+                    shared.publish(level);
+                }
+                fallback_at = (!output.event_driven()).then(|| Instant::now() + FALLBACK_EVERY);
+            }
+        } else {
+            output = None;
+            fallback_at = None;
             detector.settle(None);
-            continue;
         }
-        if let Some(level) = press(&mut output, &mut detector, &volume) {
-            shared.publish(level);
-        }
-        if let Some(level) = detector.observe(output.read()) {
-            shared.publish(level);
-        }
+
+        let key_retry = (wants_tap && tap.is_none()).then_some(retry_at);
+        let until = next_deadline(key_retry, fallback_at);
+        next = match until {
+            Some(at) => incoming.recv_timeout(at.saturating_duration_since(Instant::now())).ok(),
+            None => incoming.recv().ok(),
+        };
     }
+}
+
+fn next_deadline(key_retry: Option<Instant>, fallback_at: Option<Instant>) -> Option<Instant> {
+    [key_retry, fallback_at].into_iter().flatten().min()
 }
 
 fn press(output: &mut Output, detector: &mut Detector, presses: &[KeyPress]) -> Option<Level> {
@@ -158,4 +225,52 @@ fn dim(display: &mut Display, presses: &[BrightnessPress]) -> Option<f32> {
     let level = presses.iter().fold(display.read()?, |level, &key| brighten(key, level, BRIGHTNESS_STEPS));
     display.set(level);
     Some(level)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_healthy_registration_and_key_hook_need_no_timer() {
+        let now = Instant::now();
+        let retry = now + RETRY_KEYS;
+        let fallback = now + FALLBACK_EVERY;
+        assert_eq!(next_deadline(None, None), None);
+        assert_eq!(next_deadline(Some(retry), None), Some(retry));
+        assert_eq!(next_deadline(Some(retry), Some(fallback)), Some(fallback));
+    }
+
+    #[test]
+    fn callback_bursts_are_coalesced_and_key_order_is_kept() {
+        let first = Key::Media(MediaKey::Next);
+        let second = Key::Media(MediaKey::Previous);
+        let batch = Batch::new(
+            [Event::Settings, Event::Output, Event::Key(first), Event::Output, Event::Key(second)].into_iter(),
+        );
+        assert!(batch.output);
+        assert!(!batch.stop);
+        assert_eq!(batch.keys, [first, second]);
+    }
+
+    #[test]
+    fn stop_is_seen_even_with_output_notifications_queued() {
+        let batch = Batch::new([Event::Output, Event::Stop, Event::Key(Key::Media(MediaKey::Next))].into_iter());
+        assert!(batch.stop);
+        assert!(batch.keys.is_empty());
+    }
+
+    #[test]
+    fn settings_wake_only_when_changed_and_drop_sends_stop() {
+        let (events, received) = mpsc::channel();
+        let volume = Volume { shared: Arc::default(), seen: 0, events };
+        volume.set_enabled(false);
+        assert!(matches!(received.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        volume.set_enabled(true);
+        assert_eq!(received.try_recv(), Ok(Event::Settings));
+        volume.set_enabled(true);
+        assert!(matches!(received.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        drop(volume);
+        assert_eq!(received.try_recv(), Ok(Event::Stop));
+    }
 }

@@ -11,6 +11,9 @@ use crate::meeting::Meeting;
 use crate::status::Status;
 
 const DOT: f32 = 8.0;
+pub const BODY: &str = "view";
+pub const DAYS: &str = "days";
+pub const MONTH: &str = "month";
 
 pub struct Agenda<'a> {
     pub days: Days,
@@ -27,8 +30,15 @@ pub struct Agenda<'a> {
     pub clock_24h: bool,
 }
 
+/// The switch and its buttons stay put. Everything under them swaps between Days and Month, so the two
+/// views cross-fade and the page glides to the new one's height.
 pub fn page(agenda: &Agenda) -> Element<Msg> {
-    let mut parts: Vec<Element<Msg>> = vec![controls(agenda), title(agenda)];
+    let view = if agenda.week { DAYS } else { MONTH };
+    column![controls(agenda), swap(BODY, view, body(agenda))].spacing(10.0).into()
+}
+
+fn body(agenda: &Agenda) -> Element<Msg> {
+    let mut parts: Vec<Element<Msg>> = vec![title(agenda)];
     match agenda.week {
         true => parts.push(days_of(agenda)),
         false => parts.extend([
@@ -60,12 +70,10 @@ pub fn page(agenda: &Agenda) -> Element<Msg> {
 fn controls(agenda: &Agenda) -> Element<Msg> {
     let view = segmented(["Days", "Month"], if agenda.week { 0 } else { 1 }).on_select(Msg::View);
     let mut items: Vec<Element<Msg>> = vec![view.into(), spacer()];
-    if agenda.browse != Browse::at(agenda.days.today) {
-        items.push(button("Today").plain().on_press(Msg::Today).into());
-    }
-    if agenda.week {
-        items.push(button("").icon(Icon::Plus).on_press(Msg::New).into());
-    }
+    // Today stays in place, dimmed while it's already showing, so the buttons beside it never shuffle.
+    let away = agenda.browse != Browse::at(agenda.days.today);
+    items.push(button("Today").plain().enabled(away).on_press(Msg::Today).into());
+    items.push(button("").icon(Icon::Plus).on_press(Msg::New).into());
     items.push(button("").icon(Icon::ChevronLeft).on_press(Msg::Shift(-1)).into());
     items.push(button("").icon(Icon::ChevronRight).on_press(Msg::Shift(1)).into());
     row(items).spacing(6.0).into()
@@ -120,7 +128,6 @@ fn day_header(agenda: &Agenda) -> Element<Msg> {
     if agenda.apple {
         items.push(button("Accounts").plain().on_press(Msg::Accounts).into());
     }
-    items.push(button("").icon(Icon::Plus).on_press(Msg::New).into());
     row(items).spacing(8.0).into()
 }
 

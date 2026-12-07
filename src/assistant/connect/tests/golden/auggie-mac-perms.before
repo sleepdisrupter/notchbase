@@ -1,0 +1,7 @@
+{
+  "model": "sonnet",
+  "toolPermissions": [
+    // never reach the network from bash
+    { "toolName": "bash", "permission": { "type": "deny" } }
+  ]
+}

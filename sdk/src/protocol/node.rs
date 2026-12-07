@@ -179,6 +179,13 @@ pub enum Node {
         key: String,
         child: Box<Node>,
     },
+    /// Cross-fades from the old `child` to the new one whenever `key` changes (protocol 6). `id` names this
+    /// swap among the tool's others, so the host can keep its fade between frames.
+    Swap {
+        id: String,
+        key: String,
+        child: Box<Node>,
+    },
     Pan {
         child: Box<Node>,
         #[serde(default)]
@@ -354,6 +361,7 @@ impl Node {
             Node::Frame { child, .. }
             | Node::Card { child, .. }
             | Node::Keyed { child, .. }
+            | Node::Swap { child, .. }
             | Node::Pan { child, .. } => vec![child],
             Node::Adaptive { notch, island } => vec![notch, island],
             Node::Ring { center: Some(center), .. } => vec![center],

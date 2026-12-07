@@ -10,15 +10,20 @@ use super::rows::{
 use super::search::Said;
 use crate::bridge::{Action, ToolSetting, ToolView};
 use crate::pages::PageCtx;
+use crate::ui::canvas::fade;
 use crate::ui::color::{secondary_label, tertiary_label};
+use crate::ui::controls;
 use crate::ui::field::{self, Edit, Field};
 use crate::ui::glyph::Glyph;
 use crate::ui::segmented::segmented;
+use crate::ui::spring::lerp;
 
 const FIELD: egui::Vec2 = vec2(210.0, 28.0);
 const SEGMENT_W: f32 = 58.0;
 const CHOOSE: &str = "Choose\u{2026}";
 const MAX_SEGMENTS: usize = 4;
+/// Below this a fade has nothing to show.
+const VISIBLE: f32 = 0.05;
 
 /// A tool's setting, as the search reads it.
 pub(super) fn said(setting: &ToolSetting) -> Said {
@@ -88,16 +93,14 @@ pub(super) fn tool_setting(
             let current = setting.value.as_str().unwrap_or_default().trim();
             let (choose, picked) = pill(ctx, rect.right() - INSET, rect.center().y, id, CHOOSE, live);
             let mut action = picked.then(|| Action::PickToolFolder(tool.slot, spec.key.clone()));
-            let mut left = choose.left();
-            if !current.is_empty() {
-                let reset = round_button_left_of(choose.left(), rect.center().y);
-                if round_button(ctx, reset, id.with("reset"), Glyph::Xmark, live) {
-                    action = Some(set(Value::String(String::new())));
-                }
-                left = reset.left();
+            let (left, cleared) =
+                reset_button(ctx, id.with("reset"), choose.left(), rect.center().y, !current.is_empty(), live);
+            if cleared {
+                action = Some(set(Value::String(String::new())));
             }
             let (detail, tone) = folder_detail(current, placeholder, &spec.detail);
-            paint_lines(ctx, &Row { rect, title: &spec.title, detail }, left, tone, true);
+            // Only a chosen folder is a path, which keeps its end; the hint before one is chosen keeps its start.
+            paint_lines(ctx, &Row { rect, title: &spec.title, detail }, left, tone, is_path(current));
             action
         }
         SettingKind::Text { placeholder, secret } => {
@@ -128,15 +131,12 @@ fn text_setting(
 ) -> Option<Action> {
     let rect = row.rect;
     let at = Rect::from_center_size(pos2(rect.right() - INSET - FIELD.x * 0.5, rect.center().y), FIELD);
-    let mut left = at.left();
     let mut action = None;
     let typing = editing.focus.as_ref().is_some_and(|focus| focus.is(text.id));
-    if !text.current.is_empty() && !typing {
-        let reset = round_button_left_of(at.left(), rect.center().y);
-        if round_button(ctx, reset, text.id.with("reset"), Glyph::Xmark, text.live) {
-            action = Some(Action::SetToolSetting(text.tool.slot, text.key.to_owned(), Value::String(String::new())));
-        }
-        left = reset.left();
+    let shown = !text.current.is_empty() && !typing;
+    let (left, cleared) = reset_button(ctx, text.id.with("reset"), at.left(), rect.center().y, shown, text.live);
+    if cleared {
+        action = Some(Action::SetToolSetting(text.tool.slot, text.key.to_owned(), Value::String(String::new())));
     }
     paint_text(ctx, row, left);
     let input = Field {
@@ -160,6 +160,26 @@ fn text_setting(
     action
 }
 
+/// Paints the reset × left of `right`, easing in and out as `shown` changes, and the text beside it makes room by the
+/// same amount. Returns where that text may reach and whether the button was pressed.
+fn reset_button(ctx: &mut PageCtx<'_>, id: Id, right: f32, center_y: f32, shown: bool, live: bool) -> (f32, bool) {
+    let present = controls::animate(ctx.ui, id.with("shown"), shown);
+    if present <= VISIBLE {
+        return (right, false);
+    }
+    let rect = round_button_left_of(right, center_y);
+    let mark = ctx.canvas.mark();
+    let pressed = round_button(ctx, rect, id, Glyph::Xmark, live && shown);
+    for shape in ctx.canvas.since(mark) {
+        fade(shape, present);
+    }
+    (lerp(right, rect.left(), present), pressed)
+}
+
+fn is_path(current: &str) -> bool {
+    !current.is_empty()
+}
+
 fn folder_detail<'a>(current: &'a str, placeholder: &'a str, detail: &'a str) -> (&'a str, egui::Color32) {
     match (current, placeholder) {
         ("", "") => (detail, secondary_label()),
@@ -178,6 +198,7 @@ mod tests {
 
     use super::*;
     use crate::bridge::ToolSlot;
+    use crate::pages::harness::Harness;
 
     fn tool(settings: Vec<SettingSpec>) -> ToolView {
         ToolView {
@@ -219,6 +240,40 @@ mod tests {
         apple.settings[0].value = Value::String("ical".into());
         let keys: Vec<&str> = shown(&apple).map(|setting| setting.spec.key.as_str()).collect();
         assert_eq!(keys, ["source", "link"]);
+    }
+
+    #[test]
+    fn reset_eases_in_and_out_with_its_text() {
+        let mut harness = Harness::new();
+        let mut frame = |shown: bool| {
+            harness.frame(Vec::new(), |ctx| {
+                let mark = ctx.canvas.mark();
+                let (left, _) = reset_button(ctx, Id::new("reset"), 300.0, 100.0, shown, true);
+                let drawn = ctx.canvas.since(mark).len();
+                (left, drawn)
+            })
+        };
+        assert_eq!(frame(false), (300.0, 0), "no button, no room taken");
+        let full = round_button_left_of(300.0, 100.0).left();
+        let (first, drawn) = frame(true);
+        assert!(drawn > 0 && first < 300.0 && first > full, "it starts to come in: {first}");
+        for _ in 0..30 {
+            frame(true);
+        }
+        assert!((frame(true).0 - full).abs() < 0.01, "and takes its place");
+        let (leaving, _) = frame(false);
+        assert!(leaving > full && leaving < 300.0 + f32::EPSILON, "it goes out the same way: {leaving}");
+        for _ in 0..30 {
+            frame(false);
+        }
+        assert_eq!(frame(false), (300.0, 0));
+    }
+
+    #[test]
+    fn only_a_chosen_folder_is_cut_like_a_path() {
+        assert!(is_path("/Users/me/Pictures"));
+        assert!(!is_path(""), "the hint before one is chosen keeps its start");
+        assert_eq!(folder_detail("", "Choose a default folder", "").0, "Choose a default folder");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use egui::Id;
+use egui::{Id, Rect, Shape};
 
 use super::copy::{ALLOW, CONTINUE, OPEN_SETTINGS, hint, primary};
 use super::*;
@@ -167,4 +167,45 @@ fn granted_step_eases_into_continue() {
     }
     let after = words_on(&mut harness, &mut page, &view);
     assert!(after.iter().any(|text| text == CONTINUE) && !after.iter().any(|text| text == ALLOW || text == NOT_NOW));
+}
+
+fn dot_rects(harness: &mut Harness, page: &mut WelcomePage, view: &WelcomeView) -> Vec<Rect> {
+    harness.frame(Vec::new(), |ctx| {
+        let mark = ctx.canvas.mark();
+        page.ui(ctx, view);
+        ctx.canvas
+            .since(mark)
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Rect(rect) if (rect.rect.height() - DOT).abs() < 0.01 && rect.rect.width() <= CURRENT_DOT => {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn dots_stay_put_and_glide_between_steps() {
+    let mut harness = Harness::new();
+    let mut page = WelcomePage::default();
+    let first = tour(WelcomeStage::Step(0));
+    let mut settled = Vec::new();
+    for _ in 0..40 {
+        settled = dot_rects(&mut harness, &mut page, &first);
+    }
+    assert_eq!(settled.len(), 3);
+    assert_eq!(settled[0].width(), CURRENT_DOT);
+    let second = tour(WelcomeStage::Step(1));
+    let moving = dot_rects(&mut harness, &mut page, &second);
+    assert_eq!(moving.len(), 3, "the dots don't leave with the step");
+    assert!(moving.iter().zip(&settled).all(|(now, was)| now.top() == was.top()), "and they don't rise with it");
+    assert!(moving[0].width() > DOT + 1.0, "the pill hasn't snapped to a dot: {}", moving[0].width());
+    assert!(moving[1].width() < CURRENT_DOT, "and the next hasn't snapped to a pill: {}", moving[1].width());
+    let mut landed = Vec::new();
+    for _ in 0..90 {
+        landed = dot_rects(&mut harness, &mut page, &second);
+    }
+    assert_eq!((landed[0].width(), landed[1].width()), (DOT, CURRENT_DOT));
 }

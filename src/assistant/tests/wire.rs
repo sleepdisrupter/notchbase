@@ -1,6 +1,7 @@
 use std::io::Cursor;
 
-use crate::assistant::prompt::{PromptKind, Provider};
+use crate::assistant::prompt::PromptKind;
+use crate::assistant::provider::Provider;
 use crate::assistant::token;
 use crate::assistant::wire::{self, Answer, Envelope, Event, MAX_LINE, Signal};
 

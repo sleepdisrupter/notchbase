@@ -3,12 +3,12 @@
 use std::time::{Duration, SystemTime};
 
 use crate::platform::{self, LocalTime};
-use crate::stats::UsageWindow;
 
 const VENDORS: [&str; 3] = ["nvidia", "amd", "intel"];
 const HOUR_MINUTES: u64 = 60;
 const DAY_MINUTES: u64 = 24 * HOUR_MINUTES;
 const DAY_SECS: i64 = 86_400;
+const DAY: Duration = Duration::from_secs(DAY_SECS as u64);
 const WEEK: Duration = Duration::from_secs(7 * DAY_SECS as u64);
 const EPOCH_WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
 const BYTE_UNITS: [&str; 6] = ["bytes", "KB", "MB", "GB", "TB", "PB"];
@@ -20,6 +20,11 @@ pub(super) struct Wall {
 }
 
 impl Wall {
+    #[cfg(test)]
+    pub(super) fn fixed(offset: i64, full_day: bool) -> Wall {
+        Wall { offset, full_day }
+    }
+
     pub(super) fn here(now: SystemTime) -> Wall {
         Wall::of(platform::local_time(), now, platform::clock_24h())
     }
@@ -41,16 +46,21 @@ impl Wall {
     }
 }
 
-pub(super) fn usage_detail(window: &UsageWindow, now: SystemTime, wall: Wall) -> String {
-    let percent = (window.used.clamp(0.0, 1.0) * 100.0).round() as i32;
-    match window.resets_at {
-        Some(at) => match at.duration_since(now) {
-            Ok(left) if left < WEEK => format!("{percent}% used · resets {}", wall.weekday_time(at)),
-            Ok(left) => format!("{percent}% used · resets in {}", format_resets_in(left)),
-            Err(_) => format!("{percent}% used · resets now"),
-        },
-        None => format!("{percent}% used"),
+/// When a limit resets: how long to wait while that is under a day, the weekday and time for the next week, and the
+/// days after that.
+pub(super) fn resets_text(at: SystemTime, now: SystemTime, wall: Wall) -> String {
+    match at.duration_since(now) {
+        Ok(left) if left < DAY => format!("resets in {}", format_resets_in(left)),
+        Ok(left) if left < WEEK => format!("resets {}", wall.weekday_time(at)),
+        Ok(left) => format!("resets in {}", format_resets_in(left)),
+        Err(_) => "resets now".to_owned(),
     }
+}
+
+/// A count of requests: whole when it is, one decimal when it isn't.
+pub(super) fn count_label(count: f64) -> String {
+    let count = count.max(0.0);
+    if (count - count.round()).abs() < 0.05 { format!("{}", count.round() as u64) } else { format!("{count:.1}") }
 }
 
 fn unix_secs(at: SystemTime) -> i64 {
@@ -195,29 +205,27 @@ mod tests {
     }
 
     #[test]
-    fn usage_details() {
+    fn resets_read_as_a_wait_then_a_weekday() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
-        let wall = Wall { offset: 0, full_day: true };
-        let window = |used: f32, left: Option<i64>| UsageWindow {
-            used,
-            resets_at: left.map(|s| {
-                if s >= 0 { now + Duration::from_secs(s as u64) } else { now - Duration::from_secs(s.unsigned_abs()) }
-            }),
-            estimated: false,
-            minutes: None,
-        };
-        assert_eq!(usage_detail(&window(0.23, Some(2 * 3600 + 14 * 60)), now, wall), "23% used · resets Mon 16:00");
-        assert_eq!(usage_detail(&window(0.414, Some((3 * 24 + 4) * 3600)), now, wall), "41% used · resets Thu 17:46");
-        assert_eq!(usage_detail(&window(0.5, Some(8 * 24 * 3600)), now, wall), "50% used · resets in 8d");
-        assert_eq!(usage_detail(&window(1.0, None), now, wall), "100% used");
-        assert_eq!(usage_detail(&window(0.5, Some(-5)), now, wall), "50% used · resets now");
-        let estimated = |w: UsageWindow| UsageWindow { estimated: true, ..w };
-        assert_eq!(
-            usage_detail(&estimated(window(0.7, Some(2 * 3600 + 10 * 60))), now, wall),
-            "70% used · resets Mon 15:56"
-        );
-        assert_eq!(usage_detail(&estimated(window(0.7, Some(-5))), now, wall), "70% used · resets now");
-        assert_eq!(usage_detail(&estimated(window(0.21, None)), now, wall), "21% used");
+        let wall = Wall::fixed(0, true);
+        let after = |secs: u64| now + Duration::from_secs(secs);
+        assert_eq!(resets_text(after(2 * 3600 + 14 * 60), now, wall), "resets in 2h 14m");
+        assert_eq!(resets_text(after(40), now, wall), "resets in <1m");
+        assert_eq!(resets_text(after(23 * 3600 + 59 * 60), now, wall), "resets in 23h 59m");
+        assert_eq!(resets_text(after(24 * 3600), now, wall), "resets Tue 13:46");
+        assert_eq!(resets_text(after((3 * 24 + 4) * 3600), now, wall), "resets Thu 17:46");
+        assert_eq!(resets_text(after(8 * 24 * 3600), now, wall), "resets in 8d");
+        assert_eq!(resets_text(now, now, wall), "resets in <1m");
+        assert_eq!(resets_text(now - Duration::from_secs(5), now, wall), "resets now");
+    }
+
+    #[test]
+    fn counts_are_whole_unless_they_are_not() {
+        assert_eq!(count_label(210.0), "210");
+        assert_eq!(count_label(0.0), "0");
+        assert_eq!(count_label(12.5), "12.5");
+        assert_eq!(count_label(299.99), "300");
+        assert_eq!(count_label(-3.0), "0");
     }
 
     #[test]

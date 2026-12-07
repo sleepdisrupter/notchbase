@@ -1,7 +1,8 @@
 use std::time::{Duration, Instant};
 
 use crate::assistant::board::Board;
-use crate::assistant::prompt::{Offer, PromptKind, Provider, Question, Reply};
+use crate::assistant::prompt::{Offer, PromptKind, Question, Reply};
+use crate::assistant::provider::Provider;
 use crate::assistant::timing::{ATTENTION_TTL, FINISHED_TTL};
 use crate::assistant::wire::{Answer, Event, Signal};
 
@@ -182,4 +183,52 @@ fn versions_only_move_on_real_changes() {
     board.forget(held.id);
     assert!(board.version() > after_ask);
     assert!(board.prompts().is_empty());
+}
+
+fn from(provider: Provider, session: &str, started_ms: u64, signal: Signal) -> Event {
+    Event { provider, ..event(session, None, started_ms, signal) }
+}
+
+#[test]
+fn every_agent_has_its_own_runs_and_prompts() {
+    let mut board = Board::default();
+    let now = Instant::now();
+    // Two agents may well use the same session id: they are still two sessions.
+    board.apply(from(Provider::Claude, "s", 1_000, Signal::TurnStarted), now);
+    board.apply(from(Provider::Codex, "s", 1_100, Signal::TurnStarted), now);
+    let codex = board.apply(from(Provider::Codex, "s", 2_000, ask(1)), now + Duration::from_secs(1)).unwrap();
+    let claude = board.apply(from(Provider::Claude, "s", 3_000, ask(1)), now + Duration::from_secs(2)).unwrap();
+    let runs = board.runs();
+    assert_eq!(runs.len(), 2);
+    assert!(runs.iter().all(|run| run.waiting));
+    let waited: Vec<(Provider, Option<u64>)> = runs.iter().map(|run| (run.provider, run.waiting_since_ms)).collect();
+    assert_eq!(waited, [(Provider::Claude, Some(3_000)), (Provider::Codex, Some(2_000))]);
+    let prompts = board.prompts();
+    assert_eq!(
+        prompts.iter().map(|prompt| (prompt.provider, prompt.id)).collect::<Vec<_>>(),
+        [(Provider::Codex, codex.id), (Provider::Claude, claude.id)],
+        "the prompt that has waited longest is first, whoever asked"
+    );
+
+    // Denying interrupts Claude's turn and not Codex's.
+    board.reply(claude.id, Reply::Deny, 4_000);
+    assert_eq!(board.runs().iter().map(|run| run.provider).collect::<Vec<_>>(), [Provider::Codex]);
+    board.reply(codex.id, Reply::Deny, 4_000);
+    assert_eq!(board.runs().len(), 1, "Codex keeps its run");
+}
+
+#[test]
+fn one_agent_off_leaves_the_others_running() {
+    let mut board = Board::default();
+    let now = Instant::now();
+    board.apply(from(Provider::Claude, "a", 1_000, Signal::TurnStarted), now);
+    board.apply(from(Provider::Codex, "b", 1_000, Signal::TurnStarted), now);
+    let held = board.apply(from(Provider::Codex, "b", 2_000, ask(1)), now).unwrap();
+    board.set_enabled(Provider::Codex, false);
+    assert_eq!(held.answers.try_recv(), Ok(Answer::Release));
+    assert_eq!(board.runs().iter().map(|run| run.provider).collect::<Vec<_>>(), [Provider::Claude]);
+    assert!(board.apply(from(Provider::Codex, "b", 3_000, ask(2)), now).is_none(), "muted agents are ignored");
+    assert!(board.apply(from(Provider::Claude, "a", 3_000, ask(2)), now).is_some());
+    board.set_enabled(Provider::Codex, true);
+    assert!(board.apply(from(Provider::Codex, "b", 4_000, ask(3)), now).is_some());
 }

@@ -21,5 +21,6 @@ pub(crate) use app_icon::file_icon;
 pub(crate) use app_labels::{load_label, running_app};
 pub use backend::Backend;
 pub(crate) use processes::responsible_pid;
+pub(crate) use property::{PropertyAddress, has as has_property, read as read_property};
 pub use recording::recording_apps;
 pub use taps::Listener;

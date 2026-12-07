@@ -1,12 +1,11 @@
 //! Sample history, storage and apps for the stats previews.
 
-use std::sync::Arc;
-
 use crate::notch::Notch;
 use crate::stats::{
     AppUsage, DAYS, HEAT_KEPT, Heat, Item, Limit, Part, PartUsage, Pressure, Resource, Storage, UsageHistory, Week,
 };
 use crate::ui::spring::smoothstep;
+use std::sync::Arc;
 
 use super::Preview;
 
@@ -35,7 +34,12 @@ const HEAVY: [Option<f32>; DAYS] = [Some(0.62), Some(1.0), Some(0.41), None, Som
 impl Notch {
     pub fn previewed_history(&self) -> Option<UsageHistory> {
         let peaks = match self.preview? {
-            Preview::Stats | Preview::StatsApps | Preview::StatsDisk => STEADY,
+            Preview::Stats
+            | Preview::StatsApps
+            | Preview::StatsDisk
+            | Preview::StatsUsage
+            | Preview::StatsUsageMany
+            | Preview::StatsUsageStates => STEADY,
             Preview::StatsHistory => HEAVY,
             _ => return None,
         };

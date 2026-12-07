@@ -245,7 +245,7 @@ impl AppList {
         let Some(source) = &app.icon else {
             c.circle(rect.center(), rect.width() * 0.5, color::white(0.14));
             let initial = app.name.chars().find(|c| c.is_alphanumeric()).map_or('?', |c| c.to_ascii_uppercase());
-            c.text(rect.center(), Align2::CENTER_CENTER, initial, font::semibold(10.5), color::white(0.85));
+            c.text(rect.center(), Align2::CENTER_CENTER, initial, font::semibold(10.5), color::label());
             return;
         };
         if self.icons.get(&app.key).is_none_or(|icon| !Arc::ptr_eq(&icon.source, source)) {

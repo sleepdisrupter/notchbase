@@ -11,8 +11,8 @@ use crate::app::App;
 use crate::bridge::ToolSlot;
 use crate::config::hotkey;
 use crate::platform;
-use crate::tools::bindings;
 use crate::tools::shortcuts::{ShortcutRef, ShortcutView};
+use crate::tools::{Binding, bindings};
 
 const SHORTCUTS_UNAVAILABLE: &str = "Keyboard shortcuts are unavailable";
 const TAKEN_ELSEWHERE: &str = "In use by another app";
@@ -43,7 +43,7 @@ impl App {
             .collect()
     }
 
-    pub(in crate::app) fn on_hotkey(&mut self, event_loop: &ActiveEventLoop, event: GlobalHotKeyEvent) {
+    pub(in crate::app) fn on_hotkey(&mut self, event_loop: &ActiveEventLoop, event: GlobalHotKeyEvent, at: Instant) {
         if event.state != HotKeyState::Pressed {
             return;
         }
@@ -52,10 +52,12 @@ impl App {
             return;
         }
         let pressed = self.bindings.iter().find(|binding| binding.hotkey.is_some_and(|hotkey| hotkey.id() == event.id));
-        if let Some(binding) = pressed.cloned() {
-            self.tools.send(binding.which.tool, Event::Shortcut { id: binding.id });
-            self.pump_tools(event_loop, Instant::now());
-        }
+        let Some(binding) = pressed.cloned() else { return };
+        let Some((slot, event)) = shortcut_event(binding, at, |slot, id, at| self.replay_hotkey(slot, id, at)) else {
+            return;
+        };
+        self.tools.send(slot, event);
+        self.pump_tools(event_loop, Instant::now());
     }
 
     pub(in crate::app) fn start_recording(&mut self, which: ShortcutRef) {
@@ -206,13 +208,57 @@ impl App {
     }
 }
 
+fn shortcut_event(
+    binding: Binding,
+    at: Instant,
+    replay_hotkey: impl FnOnce(ToolSlot, &str, Instant) -> bool,
+) -> Option<(ToolSlot, Event)> {
+    let slot = binding.which.tool;
+    if replay_hotkey(slot, &binding.id, at) {
+        return None;
+    }
+    Some((slot, Event::Shortcut { id: binding.id }))
+}
+
 fn pin_wanted(held_by_a_tool: bool, holding_the_keyboard: bool, active: bool) -> bool {
     held_by_a_tool || (holding_the_keyboard && active)
 }
 
 #[cfg(test)]
 mod tests {
+    use notchbase_sdk::Waker;
+    use screen_recorder::{ID, SAVE_REPLAY};
+
     use super::*;
+    use crate::app::tools::is_replay_hotkey;
+    use crate::config::Config;
+    use crate::tools::Tools;
+
+    #[test]
+    fn replay_save_uses_the_callback_time_and_consumes_the_shortcut() {
+        let config = Config::default();
+        let (tools, _) = Tools::load(&config, &Waker::noop());
+        let at = Instant::now();
+        let bindings = bindings(&tools, &config);
+        let save = bindings.iter().find(|binding| binding.tool == ID && binding.id == SAVE_REPLAY).unwrap();
+        let intercept = |slot, id: &str, when| {
+            assert_eq!(when, at);
+            is_replay_hotkey(&tools, slot, id)
+        };
+        assert_eq!(shortcut_event(save.clone(), at, intercept), None);
+        for other in bindings.iter().filter(|binding| *binding != save) {
+            assert_eq!(
+                shortcut_event(other.clone(), at, intercept),
+                Some((other.which.tool, Event::Shortcut { id: other.id.clone() })),
+            );
+        }
+        let mut other = save.clone();
+        other.which.tool = ToolSlot(0);
+        assert_eq!(
+            shortcut_event(other, at, intercept),
+            Some((ToolSlot(0), Event::Shortcut { id: SAVE_REPLAY.into() }))
+        );
+    }
 
     #[test]
     fn pinned_only_while_held() {

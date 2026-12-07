@@ -87,6 +87,16 @@ pub fn keyed<Msg>(key: impl Into<String>, child: impl Into<Element<Msg>>) -> Ele
     Element::new(Kind::Keyed { key: key.into(), child: Box::new(child.into()) })
 }
 
+/// Fades from the old `child` to the new one whenever `key` changes, and glides to the new one's size.
+///
+/// Give each `swap` on a page its own `id`, and make `key` name which state is showing (`"idle"`,
+/// `"running"`), not the contents: the child can keep changing underneath the same key without a
+/// fade. Needs notchbase with tool protocol 6; the SDK stamps that into the tool, so an older notchbase
+/// refuses the tool instead of misreading it.
+pub fn swap<Msg>(id: impl Into<String>, key: impl Into<String>, child: impl Into<Element<Msg>>) -> Element<Msg> {
+    Element::new(Kind::Swap { id: id.into(), key: key.into(), child: Box::new(child.into()) })
+}
+
 pub struct Pan<Msg> {
     child: Element<Msg>,
     offset: f32,

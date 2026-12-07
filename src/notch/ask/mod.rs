@@ -14,7 +14,7 @@ use crate::bridge::{Action, Ask, Choices};
 use crate::platform::Style;
 use crate::ui::buttons::{self, Button, Tone};
 use crate::ui::canvas::Canvas;
-use crate::ui::color::{self, label, secondary_label, tertiary_label, white};
+use crate::ui::color::{label, secondary_label, tertiary_label, white};
 use crate::ui::spring::{lerp, smoothstep};
 use crate::ui::{controls, font};
 
@@ -283,13 +283,27 @@ fn paint_source(canvas: &mut Canvas, content: Rect, ask: &Ask, step: usize) {
         right =
             canvas.text(pos2(right, y), Align2::RIGHT_CENTER, aside, font::caption(), tertiary_label()).left() - 8.0;
     }
-    let header = asked(ask, step).map(|question| question.header.as_str()).filter(|header| !header.is_empty());
-    let source = match header {
-        Some(header) => format!("{} \u{b7} {} \u{b7} {header}", ask.provider.title(), ask.context),
-        None => format!("{} \u{b7} {}", ask.provider.title(), ask.context),
-    };
+    let source = source_of(ask, step);
     let source = controls::truncate(canvas, &source, font::section(), right - left);
     canvas.text(pos2(left, y), Align2::LEFT_CENTER, source, font::section(), secondary_label());
+}
+
+/// Who is asking: the agent and its project, or for an AI client that came through `notchbase mcp` just its name.
+fn source_of(ask: &Ask, step: usize) -> String {
+    if ask.provider == Provider::Mcp {
+        return ask.context.clone();
+    }
+    let header = asked(ask, step).map(|question| question.header.as_str()).filter(|header| !header.is_empty());
+    match header {
+        Some(header) => format!("{} \u{b7} {} \u{b7} {header}", ask.provider.title(), ask.context),
+        None => format!("{} \u{b7} {}", ask.provider.title(), ask.context),
+    }
+}
+
+/// The quiet link beside the buttons. An agent can be answered in its own window; an AI client has none, so the link
+/// closes the question and the client is told nobody answered.
+fn elsewhere_label(ask: &Ask) -> String {
+    if ask.provider == Provider::Mcp { "Dismiss".to_owned() } else { format!("Answer in {}", ask.provider.title()) }
 }
 
 fn permission_footer(
@@ -315,7 +329,7 @@ fn permission_footer(
             reply = Some(answer);
         }
     }
-    let elsewhere = format!("Answer in {}", ask.provider.title());
+    let elsewhere = elsewhere_label(ask);
     let room = rects.first().map_or(row.right(), |first| first.left() - BUTTON_GAP);
     let linked = !always && buttons::link(ui, canvas, row, id.with("elsewhere"), &elsewhere, room, live);
     reply.or(linked.then_some(Reply::InApp))
@@ -351,14 +365,14 @@ fn questions_footer(
             chosen = Some(step);
         }
     }
-    let elsewhere = format!("Answer in {}", ask.provider.title());
+    let elsewhere = elsewhere_label(ask);
     let room = rects.first().map_or(row.right(), |first| first.left() - BUTTON_GAP);
     let linked = buttons::link(ui, canvas, row, id.with("elsewhere"), &elsewhere, room, live);
     chosen.or(linked.then_some(Move::Reply(Reply::InApp)))
 }
 
 fn elsewhere_footer(ui: &egui::Ui, canvas: &mut Canvas, row: Rect, ask: &Ask, live: bool) -> Option<Reply> {
-    let elsewhere = format!("Answer in {}", ask.provider.title());
+    let elsewhere = elsewhere_label(ask);
     let width = canvas.text_width(elsewhere.as_str(), font::headline()) + 2.0 * PAD;
     let rect = Rect::from_min_max(pos2(row.right() - width, row.top()), row.max);
     let id = Id::new(("notchbase.ask", ask.id)).with("elsewhere");
@@ -367,10 +381,7 @@ fn elsewhere_footer(ui: &egui::Ui, canvas: &mut Canvas, row: Rect, ask: &Ask, li
 }
 
 fn tint(provider: Provider) -> Color32 {
-    match provider {
-        Provider::Claude => color::CLAUDE,
-        Provider::Codex => color::CHATGPT,
-    }
+    crate::ui::agent_mark::tint(provider)
 }
 
 #[cfg(test)]
@@ -387,6 +398,47 @@ mod tests {
             detail: Some("cargo test".into()),
             choices: Choices::Permission { always: true },
             waiting: 0,
+        }
+    }
+
+    fn client_question() -> Ask {
+        let offers = ["Yes", "No"].map(|label| crate::assistant::Offer { label: label.into(), detail: String::new() });
+        let question = crate::assistant::Question {
+            header: String::new(),
+            text: "Deploy to production?".into(),
+            offers: offers.to_vec(),
+            multi: false,
+        };
+        Ask {
+            id: 4,
+            provider: Provider::Mcp,
+            context: "Claude Desktop".into(),
+            title: "Deploy to production?".into(),
+            detail: None,
+            choices: Choices::Questions(vec![question]),
+            waiting: 0,
+        }
+    }
+
+    #[test]
+    fn an_ai_client_is_named_and_its_link_dismisses() {
+        let ask = client_question();
+        assert_eq!(source_of(&ask, 0), "Claude Desktop", "just who is asking, no \"AI client\" in front of it");
+        assert_eq!(elsewhere_label(&ask), "Dismiss", "it has no window to answer in");
+        let agent = permission(1);
+        assert_eq!(source_of(&agent, 0), "Claude \u{b7} notchbase");
+        assert_eq!(elsewhere_label(&agent), "Answer in Claude");
+    }
+
+    #[test]
+    fn a_question_from_a_client_shows_in_both_styles() {
+        for mut n in [island(), crate::notch::tests::fixtures::notch()] {
+            let rig = Rig::new();
+            n.show_ask(Some(client_question()));
+            for _ in 0..60 {
+                rig.frame(&mut n, &[], Vec::new());
+            }
+            assert!(words(&rig, &mut n) >= 4, "the source, the question and two options");
         }
     }
 

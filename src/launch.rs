@@ -9,6 +9,11 @@ use crate::{assistant, installer, platform};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Launch {
     Hook,
+    /// `notchbase mcp`: the stdio MCP server an AI client starts. Like a hook, it never takes the instance lock.
+    Mcp,
+    /// `notchbase statusline`: Claude Code's status-line command, which runs on every update of its status line. It
+    /// never takes the instance lock and must be quick.
+    Statusline,
     Installer,
     /// A fresh copy printing the permission answers, since macOS keeps some for the life of a process.
     Probe,
@@ -26,6 +31,10 @@ impl Launch {
         let first = args.first().map(OsString::as_os_str);
         if assistant::is_hook_launch(first) {
             Self::Hook
+        } else if assistant::is_mcp_launch(first) {
+            Self::Mcp
+        } else if assistant::is_statusline_launch(first) {
+            Self::Statusline
         } else if installer::is_command(first) {
             Self::Installer
         } else if permissions::is_probe(first) {
@@ -54,6 +63,21 @@ mod tests {
     fn hooks_never_touch_the_instance_lock() {
         assert_eq!(launch(&["hook", "claude"]), Launch::Hook);
         assert_eq!(launch(&["hook", "codex", "agent-turn-complete"]), Launch::Hook);
+    }
+
+    #[test]
+    fn the_mcp_server_never_touches_the_instance_lock() {
+        // MCP clients start it with pipes for stdin and stdout.
+        assert_eq!(launch_with(&["mcp"], true), Launch::Mcp);
+        assert_eq!(launch(&["mcp"]), Launch::Mcp);
+    }
+
+    #[test]
+    fn the_status_line_never_touches_the_instance_lock() {
+        // Claude Code starts it with a pipe for stdin, on every update of its status line.
+        assert_eq!(launch_with(&["statusline"], true), Launch::Statusline);
+        assert_eq!(launch(&["statusline"]), Launch::Statusline);
+        assert_eq!(launch(&["statuslines"]), Launch::App);
     }
 
     #[test]

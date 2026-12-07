@@ -10,7 +10,7 @@ It's a few threads working together:
 - the query thread (`asking.rs`), which answers the newest question,
 - the icon thread (`icons.rs`), which draws icons by file type,
 - the librarian (`apps/`), which reads the apps into a `Book`,
-- and on a Mac the recents thread (`recents/`), which asks Spotlight for the files you used lately.
+- and the recents thread (`recents/`), which collects the files you used lately: a Mac asks Spotlight, Windows reads the shortcuts in its Recent folder (`links.rs` turns them into files, `windows.rs` resolves each through `IShellLinkW` without searching for moved targets).
 
 The rest is what they work on: the index in memory (`model/`), answering a question (`query/`), ranking (`rank/`, with every tuning number in `weights.rs`), what Find learns from use, kept in `usage.bin` (`usage/`, `guess/`), saving and loading the index in `index.bin` (`store/`), and the system calls behind it all (`os/`).
 

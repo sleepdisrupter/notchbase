@@ -92,3 +92,21 @@ fn shot_has_a_picture_per_style() {
     assert_eq!(shot.beside(false).size().y, 100.0);
     assert_eq!(shot.beside(true).size().y, 120.0);
 }
+
+#[test]
+fn no_line_points_at_a_settings_page_that_is_gone() {
+    for change in changes() {
+        for words in [change.title, change.caption] {
+            assert!(
+                !words.contains("General settings"),
+                "{words:?}: the General page went in 0.34.0, Find has the switch"
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn windows_notes_dont_promise_gpu_heat() {
+    assert!(changes().all(|change| !change.caption.contains("GPU")), "Windows reports no GPU temperature");
+}

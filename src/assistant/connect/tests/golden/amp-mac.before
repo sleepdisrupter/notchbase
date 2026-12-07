@@ -1,0 +1,6 @@
+{
+  "amp.tools.disable": ["browser_navigate"], // no browsing
+  "amp.mcpServers": {
+    "linear": { "url": "https://mcp.linear.app/sse" }
+  }
+}

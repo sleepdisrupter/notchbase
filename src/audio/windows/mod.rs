@@ -14,4 +14,5 @@ mod processes;
 mod session;
 mod sessions;
 
+pub(crate) use app_labels::load_label;
 pub use backend::Backend;

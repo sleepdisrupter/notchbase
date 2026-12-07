@@ -1,0 +1,12 @@
+{
+  // my Claude Code settings
+  "model": "opus",
+  "permissions": {
+    "allow": [
+      "Bash(git status)", // read only
+      "Read(~/notes/**)"
+    ],
+    "deny": ["Read(./.env)"]
+  },
+  "hooks": {}
+}

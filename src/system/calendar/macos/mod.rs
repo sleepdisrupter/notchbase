@@ -32,7 +32,6 @@ impl Store {
                 if !std::mem::replace(&mut self.opened_with_access, true) {
                     self.store = unsafe { EKEventStore::new() };
                 }
-                unsafe { self.store.reset() };
                 CalendarFeed::Events {
                     events: read::events(&self.store, from_ms, to_ms),
                     calendars: read::calendars(&self.store),

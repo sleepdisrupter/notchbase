@@ -2,6 +2,7 @@
 
 pub(super) mod dim;
 mod recording;
+mod replay;
 
 use std::time::Instant;
 

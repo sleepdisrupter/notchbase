@@ -9,7 +9,7 @@ What's in it:
 - `canvas`: the shape list everything paints into, with clipping.
 - `shape`: the notch body, a squircle with its own top and bottom radii, ears and an optional wave.
 - `glass`: lit glass surfaces, and `erase` for the see-through panes behind them.
-- `color`, `font` and `metrics`: the palette and its maths, the text styles, and shared spacing and radii.
+- `color`, `font` and `metrics`: the palette and its maths, the text styles, and shared spacing and radii. There are two proportional text levels and no monospace numbers: `font::value()` and the other `font::figures(size)` faces are the regular face, and `Canvas::text`, `text_width` and `text_size` give every digit in them the width of the widest one (`figures.rs`), so a ticking clock or percentage doesn't shift. `font::mono` is for code only.
 - `glyph`: vector icons, one file per category, all drawn with one shared `Pen`.
 - `buttons`, `controls`, `switch` and `list`: buttons, sliders, rows, the on/off switch and grouped cards.
 - `meter`, `liquid` and `wave`: level meters, the liquid music level and the ripples along the notch's bottom edge.

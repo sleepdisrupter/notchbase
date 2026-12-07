@@ -3,8 +3,11 @@
 use winit::event_loop::ActiveEventLoop;
 
 use crate::bridge::{Action, Page};
+use crate::config::Config;
 
 use super::App;
+
+const NOT_SAVED: &str = "Couldn't save the setting";
 
 impl App {
     pub(super) fn handle(&mut self, event_loop: &ActiveEventLoop, action: Action) {
@@ -39,7 +42,12 @@ impl App {
                 }
             }
             Action::RevealPath(path) => crate::filedrag::reveal(&path),
-            Action::SetAssistant(assistant) => self.set_assistant(assistant),
+            Action::SetAgent(provider, on) => self.set_agent(provider, on),
+            Action::Connect(job) => {
+                if self.panel.connect.request(job) {
+                    self.redraw_notch();
+                }
+            }
             Action::SetQuestionsInNotch(on) => self.set_questions_in_notch(on),
             Action::SetProgressInNotch(on) => self.set_progress_in_notch(on),
             Action::UpdateNow => self.update_now(),
@@ -53,6 +61,10 @@ impl App {
             Action::SetDodgeMenus(on) => self.set_dodge_menus(on),
             Action::SetSnapWindows(on) => self.set_snap_windows(on),
             Action::SetThrottleNotices(on) => self.set_throttle_notices(on),
+            switch @ (Action::SetBluetoothIndicator(_)
+            | Action::SetBluetoothBattery(_)
+            | Action::SetOpenOnHover(_)
+            | Action::SetMusicInNotch(_)) => self.set_switch(&switch),
             Action::SetLockScreen(on) => self.set_lock_screen(on),
             Action::AllowFullDiskAccess => self.allow_full_disk_access(),
             Action::SetAutoUpdate(on) => self.set_auto_update(on),
@@ -99,5 +111,76 @@ impl App {
             Action::WelcomeDone => self.welcome_done(),
             Action::ShowPermissions => self.show_permissions(None),
         }
+    }
+}
+
+/// The four switches the notch reads straight from `config::current()` each time it needs them, so a change takes
+/// effect on the next frame with nothing to restart. A song already showing on the closed notch stays for the rest of
+/// its few seconds; the next one doesn't show.
+impl App {
+    fn set_switch(&mut self, action: &Action) {
+        if let Err(err) = self.config.update(|config| write_switch(config, action)) {
+            self.report(NOT_SAVED, err);
+        }
+        self.redraw_notch();
+    }
+}
+
+/// Puts the switch `action` is about into `config`. Anything else changes nothing.
+fn write_switch(config: &mut Config, action: &Action) {
+    match *action {
+        Action::SetBluetoothIndicator(on) => config.bluetooth.indicator = on,
+        Action::SetBluetoothBattery(on) => config.bluetooth.battery = on,
+        Action::SetOpenOnHover(on) => config.notch.open_on_hover = on,
+        Action::SetMusicInNotch(on) => config.music.in_notch = on,
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_switch_writes_its_own_key() {
+        let mut config = Config::default();
+        assert!(config.bluetooth.indicator && config.bluetooth.battery && config.notch.open_on_hover);
+        assert!(config.music.in_notch);
+        write_switch(&mut config, &Action::SetBluetoothIndicator(false));
+        assert!(!config.bluetooth.indicator && config.bluetooth.battery);
+        write_switch(&mut config, &Action::SetBluetoothBattery(false));
+        assert!(!config.bluetooth.battery);
+        write_switch(&mut config, &Action::SetOpenOnHover(false));
+        assert!(!config.notch.open_on_hover && config.music.in_notch);
+        write_switch(&mut config, &Action::SetMusicInNotch(false));
+        assert!(!config.music.in_notch);
+        write_switch(&mut config, &Action::SetMusicInNotch(true));
+        assert!(config.music.in_notch, "and back on");
+    }
+
+    #[test]
+    fn written_switch_lands_in_config_json_under_its_key() {
+        let mut config = Config::default();
+        for action in [
+            Action::SetBluetoothIndicator(false),
+            Action::SetBluetoothBattery(false),
+            Action::SetOpenOnHover(false),
+            Action::SetMusicInNotch(false),
+        ] {
+            write_switch(&mut config, &action);
+        }
+        let json = serde_json::to_value(&config).expect("the config serializes");
+        assert_eq!(json["bluetooth"]["indicator"], false);
+        assert_eq!(json["bluetooth"]["battery"], false);
+        assert_eq!(json["notch"]["open_on_hover"], false);
+        assert_eq!(json["music"]["in_notch"], false);
+        assert_eq!(json["music"]["dance"], true, "the keys beside it stay as they were");
+    }
+
+    #[test]
+    fn other_actions_change_nothing() {
+        let mut config = Config::default();
+        write_switch(&mut config, &Action::SetHaptics(false));
+        assert_eq!(config, Config::default());
     }
 }

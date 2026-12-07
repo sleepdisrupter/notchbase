@@ -1,0 +1,13 @@
+{
+  // Qwen Code
+  "theme": "dark",
+  "mcpServers": {
+    "docs": { "command": "docs-mcp", "trust": true },
+    "notchbase": {
+      "command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+      "args": ["mcp"],
+      "timeout": 3600000,
+      "trust": true
+    }
+  }
+}

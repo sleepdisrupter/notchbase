@@ -1,0 +1,27 @@
+{
+  "context_servers": {
+    "notchbase": {
+      "command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+      "args": ["mcp"],
+      "timeout": 3600
+    }
+  },
+  "agent": {
+    "tool_permissions": {
+      "tools": {
+        "mcp:notchbase:notch_notify": {
+          "default": "allow"
+        },
+        "mcp:notchbase:notch_progress": {
+          "default": "allow"
+        },
+        "mcp:notchbase:notch_done": {
+          "default": "allow"
+        },
+        "mcp:notchbase:notch_ask": {
+          "default": "allow"
+        }
+      }
+    }
+  }
+}

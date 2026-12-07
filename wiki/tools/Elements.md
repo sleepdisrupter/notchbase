@@ -564,6 +564,22 @@ keyed(item.id.clone(), row![text(&item.name), spacer(), toggle(item.on).on_toggl
 
 `keyed(key, child)` gives an element a stable identity. notchbase keeps some state per element: hover and press animations, an open dropdown, the text being typed. It normally ties that state to the element's position, so when items in a list are added, removed or reordered the state can end up on the wrong item. A unique key per item keeps it attached to the right one.
 
+## Swap
+
+```rust
+swap("view", if self.week { "days" } else { "month" }, body)
+```
+
+`swap(id, key, child)` cross-fades from what the swap showed to its new child whenever `key` changes, and glides to the new child's size, so the page grows or shrinks with it instead of jumping. The old child fades out while the new one fades in, and the old one is only a picture while it goes: pressing it does nothing.
+
+- `key` names which look is showing (`"idle"`, `"running"`, `"days"`), never the contents. While the key stays the same the child can change as often as it likes, and nothing fades: a ticking dial or a month you page through keeps one key. Two states that should look like one (a timer running or paused) share a key.
+- `id` is the swap's own name, used to remember its fade between frames. Give every swap in a tool a different `id`; the same `id` on the page, the tile and the live activity would share one fade.
+- Put the swap around the part that changes and leave controls that stay (the switch that causes the change, a Cancel button) outside it, or they fade with it.
+- It works on pages, tiles and live activities. A notice is built once, so a swap in a notice just shows its child.
+- A swap needs tool protocol 6. The SDK stamps that into your tool, and a notchbase from before it refuses the tool (see [Protocol and ABI](Protocol-and-ABI.md#what-version-6-means-for-older-hosts)).
+
+Calendar swaps its Days and Month views this way, and Timer swaps the wheels for the dial and Pause for Resume.
+
 ## Pan
 
 ```rust

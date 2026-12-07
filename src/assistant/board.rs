@@ -4,7 +4,8 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use super::prompt::{Prompt, PromptKind, Provider, Reply, fits};
+use super::prompt::{Prompt, PromptKind, Reply, fits};
+use super::provider::Provider;
 use super::runs::{Beat, Finished, Run, Runs, Whose};
 use super::timing::{ATTENTION_TTL, FINISHED_TTL, NOTE_TTL};
 use super::wire::{Answer, Event, Signal};
@@ -108,6 +109,11 @@ impl Board {
             }
             self.unwait();
         }
+    }
+
+    /// How many prompts of this agent wait on an answer.
+    pub(super) fn holding(&self, provider: Provider) -> usize {
+        self.entries.iter().filter(|entry| entry.held() && entry.prompt.provider == provider).count()
     }
 
     pub(super) fn apply(&mut self, event: Event, now: Instant) -> Option<Held> {
@@ -318,9 +324,9 @@ fn project(cwd: &str) -> String {
     cwd.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(cwd).to_owned()
 }
 
-/// Denying a Claude permission interrupts the turn, and Claude sends no Stop after that.
+/// Denying a permission interrupts the turn for agents like Claude, which send no Stop after that.
 fn interrupts(prompt: &Prompt, reply: &Reply) -> bool {
-    *reply == Reply::Deny && prompt.provider == Provider::Claude && matches!(prompt.kind, PromptKind::Permission { .. })
+    *reply == Reply::Deny && prompt.provider.def().interrupts && matches!(prompt.kind, PromptKind::Permission { .. })
 }
 
 /// Turns a reply into the hook's answer. Anything that doesn't fit the prompt releases it.

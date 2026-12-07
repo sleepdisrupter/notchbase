@@ -4,7 +4,7 @@ mod layout;
 #[cfg(test)]
 mod tests;
 
-use egui::{Align2, Color32, Id, Pos2, Rect, Sense, Shape, pos2, vec2};
+use egui::{Align2, Id, Pos2, Rect, Sense, Shape, pos2, vec2};
 
 use self::layout::{Bullet, EMPTY_H, GLYPH, Plan, VERSION_GAP, baseline, text_indent};
 use super::PageCtx;
@@ -18,6 +18,7 @@ use crate::whats_new::Release;
 
 const LIVE_FROM: f32 = 0.5;
 const DONE_SLOP: f32 = 6.0;
+const DONE_TINT: f32 = 0.1;
 const TITLE: &str = "What's New";
 const DONE: &str = "Done";
 const NOTHING: &str = "Nothing new in this version";
@@ -98,7 +99,10 @@ fn done(ctx: &mut PageCtx<'_>, at: Pos2, live: bool) -> bool {
     let rect = Rect::from_min_size(min, words.size()).expand(DONE_SLOP);
     let response = ctx.ui.interact(rect, id, if live { Sense::click() } else { Sense::hover() });
     let hover = controls::animate(ctx.ui, id.with("hover"), live && response.hovered());
-    ctx.canvas.text(min, Align2::LEFT_TOP, DONE, font::headline(), color::mix(label(), Color32::WHITE, hover));
+    if hover > 0.001 {
+        ctx.canvas.rect(rect, rect.height() * 0.5, color::white(DONE_TINT * hover));
+    }
+    ctx.canvas.text(min, Align2::LEFT_TOP, DONE, font::headline(), color::mix(label(), color::PEARL, hover));
     live && response.clicked()
 }
 

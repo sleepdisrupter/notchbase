@@ -1,0 +1,16 @@
+{
+  "firstStartTime": "2026-01-02T03:04:05.000Z",
+  "numStartups": 412,
+  "projects": {
+    "/Users/test/code/app": {
+      "allowedTools": [],
+      "mcpServers": {
+        "local-only": { "type": "stdio", "command": "x", "args": [] }
+      }
+    }
+  },
+  "mcpServers": {
+    "context7": { "type": "http", "url": "https://mcp.context7.com/mcp" }
+  },
+  "oauthAccount": { "emailAddress": "test@example.com" }
+}

@@ -16,6 +16,7 @@ use objc2_core_graphics::{
 
 use super::trust::may_watch_keys;
 use crate::system::volume::tap::{TapState, brightness, media, volume};
+use crate::system::volume::watch::Event;
 use crate::system::volume::{Key, MediaKey, Press};
 
 const SYSTEM_DEFINED: u32 = 14;
@@ -36,7 +37,7 @@ const NOT_ALLOWED: &str = "Allow notchbase in Accessibility settings to use the 
 const NO_TAP: &str = "couldn't watch the volume keys";
 
 struct Context {
-    keys: Sender<Key>,
+    keys: Sender<Event>,
     state: Arc<TapState>,
     port: AtomicPtr<CFMachPort>,
 }
@@ -51,7 +52,7 @@ pub struct KeyTap {
 }
 
 impl KeyTap {
-    pub fn install(keys: Sender<Key>, state: Arc<TapState>) -> Result<Self, String> {
+    pub fn install(keys: Sender<Event>, state: Arc<TapState>) -> Result<Self, String> {
         if !may_watch_keys() {
             return Err(NOT_ALLOWED.into());
         }
@@ -79,7 +80,7 @@ impl Drop for KeyTap {
     }
 }
 
-fn tap_thread(keys: Sender<Key>, state: Arc<TapState>, ready: &SyncSender<Option<Loop>>) {
+fn tap_thread(keys: Sender<Event>, state: Arc<TapState>, ready: &SyncSender<Option<Loop>>) {
     let context = Box::new(Context { keys, state, port: AtomicPtr::new(null_mut()) });
     let info = (&*context as *const Context).cast_mut().cast::<c_void>();
     let port = unsafe {
@@ -155,7 +156,7 @@ unsafe extern "C-unwind" fn tapped(
         let down = (data & 0xFF00) >> 8 == KEY_DOWN;
         let repeat = data & REPEAT != 0;
         if down && (!repeat || matches!(key, Key::Volume(_) | Key::Brightness(_))) {
-            let _ = context.keys.send(key);
+            let _ = context.keys.send(Event::Key(key));
         }
         Some(())
     });

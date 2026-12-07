@@ -98,5 +98,5 @@ fn paint_badge(canvas: &mut Canvas, center: Pos2, scale: f32, alpha: f32, fill: 
     canvas.circle(center, radius + 1.2, Color32::from_black_alpha((140.0 * alpha) as u8));
     canvas.circle(center, radius, fill.gamma_multiply(alpha));
     let check = pos2(center.x, center.y + radius * 0.04);
-    glyph::checkmark(canvas, check, radius * 1.1, (radius * 0.24).max(1.2), Color32::WHITE.gamma_multiply(alpha));
+    glyph::checkmark(canvas, check, radius * 1.1, (radius * 0.24).max(1.2), color::PEARL.gamma_multiply(alpha));
 }

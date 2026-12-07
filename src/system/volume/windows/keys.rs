@@ -18,6 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::system::volume::tap::{TapState, media, volume};
+use crate::system::volume::watch::Event;
 use crate::system::volume::{Key, MediaKey, Press};
 
 const NO_HOOK: &str = "couldn't watch the volume keys";
@@ -29,7 +30,7 @@ pub struct KeyTap {
 }
 
 impl KeyTap {
-    pub fn install(keys: Sender<Key>, state: Arc<TapState>) -> Result<Self, String> {
+    pub fn install(keys: Sender<Event>, state: Arc<TapState>) -> Result<Self, String> {
         let (ready_tx, ready) = mpsc::sync_channel(1);
         let join = std::thread::Builder::new()
             .name("notchbase keys".into())
@@ -55,7 +56,7 @@ impl Drop for KeyTap {
 }
 
 struct Hooked {
-    keys: Sender<Key>,
+    keys: Sender<Event>,
     state: Arc<TapState>,
     held: Vec<u32>,
 }
@@ -73,7 +74,7 @@ impl Hooked {
             (true, true) => {}
         }
         if down && (!repeat || matches!(key, Key::Volume(_))) {
-            let _ = self.keys.send(key);
+            let _ = self.keys.send(Event::Key(key));
         }
     }
 }
@@ -134,7 +135,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
 mod tests {
     use super::*;
 
-    fn hooked() -> (Hooked, mpsc::Receiver<Key>) {
+    fn hooked() -> (Hooked, mpsc::Receiver<Event>) {
         let (keys, received) = mpsc::channel();
         let state = Arc::new(TapState::default());
         state.claim_volume(true);
@@ -168,9 +169,9 @@ mod tests {
         }
         hooked.take(up, up_key, false);
         hooked.take(next, next_key, false);
-        let got: Vec<Key> = received.try_iter().collect();
-        assert_eq!(got.iter().filter(|key| matches!(key, Key::Volume(_))).count(), 3);
-        assert_eq!(got.iter().filter(|key| **key == media(MediaKey::Next)).count(), 1);
+        let got: Vec<Event> = received.try_iter().collect();
+        assert_eq!(got.iter().filter(|key| matches!(key, Event::Key(Key::Volume(_)))).count(), 3);
+        assert_eq!(got.iter().filter(|key| **key == Event::Key(media(MediaKey::Next))).count(), 1);
         assert!(hooked.held.is_empty());
     }
 }

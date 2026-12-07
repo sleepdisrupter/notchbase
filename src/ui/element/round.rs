@@ -71,7 +71,7 @@ pub(super) fn paint(scene: &mut Scene, rect: Rect, id: Id, button: &Round) -> bo
     scene.canvas.ring(circle.center(), radius - RING_W * 0.5, ring);
     let inner = Rect::from_center_size(circle.center(), Vec2::splat(2.0 * (radius - RING_GAP)));
     let resting = Glass::tinted_by(fill);
-    let lit = Glass::tinted_by(color::mix(fill, Color32::WHITE, 0.25));
+    let lit = Glass::tinted_by(color::mix(fill, color::PEARL, 0.25));
     glass::paint(
         scene.canvas,
         inner,
@@ -91,7 +91,7 @@ pub(super) fn paint(scene: &mut Scene, rect: Rect, id: Id, button: &Round) -> bo
 fn colors(t: Tone) -> (Color32, Color32) {
     match t {
         Tone::Gray | Tone::Primary | Tone::Secondary | Tone::Tertiary | Tone::Quaternary | Tone::White => {
-            (Color32::from_gray(120), label())
+            (color::GRAY, label())
         }
         other => (tone(other), tone(other)),
     }
@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn neutral_tones_are_gray() {
         for neutral in [Tone::Gray, Tone::Primary, Tone::Secondary, Tone::Tertiary, Tone::Quaternary, Tone::White] {
-            assert_eq!(colors(neutral), (Color32::from_gray(120), label()), "{neutral:?}");
+            assert_eq!(colors(neutral), (color::GRAY, label()), "{neutral:?}");
         }
         for colored in [Tone::Red, Tone::Green, Tone::Blue] {
             assert_eq!(colors(colored), (tone(colored), tone(colored)), "{colored:?}");

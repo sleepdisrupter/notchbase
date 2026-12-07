@@ -5,7 +5,8 @@ use std::io::{BufRead, Read};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::prompt::{PromptKind, Provider};
+use super::prompt::PromptKind;
+use super::provider::Provider;
 
 pub(super) const MAX_LINE: usize = 256 * 1024;
 pub(super) const MAX_ANSWER: usize = 1024;

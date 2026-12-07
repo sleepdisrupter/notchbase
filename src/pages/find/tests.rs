@@ -11,6 +11,7 @@ use crate::pages::harness::{Harness, PAGE, key, press, release, typed};
 
 const SETTLE: usize = 40;
 
+mod field;
 mod rows;
 mod spaces;
 

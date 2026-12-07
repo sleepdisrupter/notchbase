@@ -26,6 +26,7 @@ pub(in crate::record) struct Session {
 
 impl Session {
     pub(in crate::record) fn start(job: Job, wake: Wake) -> Result<Self, String> {
+        super::available()?;
         let shared = Arc::new(Shared::new(wake));
         let pending = shared.clone();
         let handler = RcBlock::new(move |content: *mut SCShareableContent, error: *mut NSError| {

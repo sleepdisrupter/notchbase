@@ -9,8 +9,10 @@ use super::request::Request;
 use super::values::Values;
 
 // Bump this when the wire format changes. New fields need `#[serde(default)]` so older hosts
-// and tools can still read each other.
-pub const PROTOCOL_VERSION: u32 = 5;
+// and tools can still read each other. A new node, request or event can't be read by an older host,
+// so it needs a bump: tools built with this SDK stamp the version and older hosts refuse them.
+// 6: the `swap` node.
+pub const PROTOCOL_VERSION: u32 = 6;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

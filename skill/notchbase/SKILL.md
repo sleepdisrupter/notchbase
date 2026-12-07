@@ -1,6 +1,6 @@
 ---
 name: notchbase
-description: Everything about notchbase, the fluid notch / Dynamic Island app for macOS and Windows. Use it to answer any question about using, setting up, configuring or troubleshooting notchbase (config.json and every setting in it, where files live, tabs, tools, the calendar, the assistant integration with Claude Code and Codex, updates, installing, permissions, platform differences and quirks), to build, test and install notchbase tools (plugins) with its Rust SDK, even for people who have never written Rust.
+description: Everything about notchbase, the fluid notch / Dynamic Island app for macOS and Windows. Use it to answer any question about using, setting up, configuring or troubleshooting notchbase (config.json and every setting in it, where files live, tabs, tools, the calendar, the assistant integration with Claude Code, Codex and other coding agents, updates, installing, permissions, platform differences and quirks), to build, test and install notchbase tools (plugins) with its Rust SDK, even for people who have never written Rust.
 ---
 
 # notchbase
@@ -32,8 +32,8 @@ This skill does two jobs:
 | Installing, the installer, uninstalling, open at login, staying on top | `references/Installing.md` |
 | Automatic updates, publishing releases | `references/Updates.md` |
 | The Calendar: iCal links, Apple Calendar, Days and Month views, events, colors, links, join buttons | `references/Calendar.md` |
-| Claude Code and Codex prompts and progress in the notch, the hooks it installs | `references/Assistant.md` |
-| The Stats tab, temperatures and throttling, Claude and ChatGPT plan usage, "Expired" | `references/Stats.md` |
+| Agent prompts and progress in the notch (Claude Code, Codex, Gemini CLI, Cursor, Copilot, Qwen Code, Droid, Kiro, Junie, Auggie), the hooks it installs | `references/Assistant.md` |
+| The Stats tab, temperatures and throttling, plan usage for Claude, ChatGPT, Gemini and Copilot, "Expired" | `references/Stats.md` |
 | The Alerts webhook: sending notifications from scripts | `references/Alerts.md` |
 | The Shelf: dropping files, converting, compressing, PDFs, dragging out | `references/Shelf.md` |
 | Per-app volume, devices | `references/Sound-Mixer.md` |
@@ -98,14 +98,16 @@ This skill does two jobs:
 - A meeting link in the event's link, URL, location or notes gets a join button named for the service (Zoom, Meet, Teams, FaceTime…). notchbase can't create a FaceTime link: make it in FaceTime with Create Link and paste it.
 - iCal links are refetched when the notch opens, when the Calendar comes up, every 15 seconds while it's on screen, and every minute otherwise.
 
-**Assistant (Claude Code and Codex)**
-- Turning on prompts or progress in the notch installs hooks into the assistant's own config: `settings.json` in `~/.claude` (or `CLAUDE_CONFIG_DIR`) for Claude Code, `hooks.json` in `~/.codex` (or `CODEX_HOME`) for Codex. Only if that folder exists, keeping a one-time backup `<file>.notchbase.bak` and never touching other hooks. Switching assistants or turning both off removes them.
+**Assistant (Claude Code, Codex, Gemini CLI, Cursor, Copilot, Qwen Code, Factory Droid, Kiro, Junie, Auggie)**
+- Settings › Assistant has a switch for every agent (`assistant.agents.<key>.enabled`, keys `claude`, `codex`, `gemini`, `cursor`, `copilot`, `qwen`, `droid`, `kiro`, `junie`, `auggie`), and any number can be on at once. Turning one on installs hooks into that agent's own config: `settings.json` in `~/.claude` (or `CLAUDE_CONFIG_DIR`) for Claude Code, `hooks.json` in `~/.codex` (or `CODEX_HOME`) for Codex, `settings.json` in `~/.gemini`, `hooks.json` in `~/.cursor`, `hooks/notchbase.json` in `~/.copilot`, `settings.json` in `~/.qwen` and `~/.factory`, `hooks/notchbase.json` in `~/.kiro`. Only if that folder exists, keeping a one-time backup `<file>.notchbase.bak` and never touching other hooks; a settings file with comments is refused and left alone. Turning an agent off removes only its hooks.
+- Which agents the notch can answer: Claude Code (permissions and questions), Codex, Qwen Code and Kiro (permissions). Gemini CLI, Cursor, Copilot, Droid, Junie and Auggie show progress and "needs you" only, since their hooks can't approve a tool safely. Settings says it under each switch.
 - Codex asks you to trust new hooks: open Codex and run `/hooks`.
+- Settings › Assistant ends with **Add notchbase to your AIs**: one row ("Added to 5 of 6") with a pill, **Add to all**, **Update** or **Remove**, that adds notchbase's MCP server (`notchbase mcp`) to every AI client installed here: Claude Code, Codex, Gemini CLI, Cursor, Windsurf, VS Code, Zed, Claude Desktop, OpenCode, Cline, Kiro and more. Unfold the row for a line per client (Added, Not added, Update needed, Can't read its settings, Name taken by another server) and a button of its own on hover. It keeps comments and other servers, backs the file up, and only ever removes its own entry; nothing is added unless you press it. The four tools (`notch_notify`, `notch_progress`, `notch_done`, `notch_ask`) are pre-approved in the clients that document a setting for it; the others ask once on first use.
 - Hooks point at the executable that installed them; after moving notchbase, toggle the setting off and on. If `NOTCHBASE_DATA_DIR` is set for the app, the assistant must see the same variable.
-- The Claude usage card reads the Claude desktop app's history first, then asks Anthropic with Claude Code's login. "Expired" means that login has expired: sign in to Claude Code again. The Microsoft Store build of the Claude app keeps its files under `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`, which notchbase also checks.
+- The Stats page shows a plan usage card for every agent that is switched on in Settings › Assistant and has a usage source (Claude, ChatGPT through Codex, Gemini, Copilot; the others get no card), updated when the page opens and after an agent's turn, not on a timer. Claude's reads Claude Code's status line when it is installed, then the Claude desktop app's history, then asks Anthropic with Claude Code's login. "Expired" means that login has expired: sign in to Claude Code again (for Gemini, open the Gemini CLI, which renews its own login). "Updated 12m ago" appears only when the numbers are more than 20 minutes old. The Microsoft Store build of the Claude app keeps its files under `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`, which notchbase also checks.
 
 **macOS**
-- A new install asks for its permissions in a walkthrough in the open notch, one per step (Accessibility, Bluetooth, Calendars, Downloads, Music and Spotify, System Audio, Screen Recording, Full Disk Access), and ends on **You're all set**; **Settings → Permissions** brings the steps back later. Background features never ask by themselves for anything the walkthrough put to you (`permissions.asked`); features you start still ask when first used (a screenshot, a recording, dragging a window, an app's volume, the Keychain for Claude usage). A denied one shows what to allow and where.
+- A new install asks for its permissions in a walkthrough in the open notch, one per step (Accessibility, Bluetooth, Calendars, Downloads, Music and Spotify, System Audio, Screen Recording, Full Disk Access), and ends on **You're all set**; **Settings → Permissions** brings the steps back later. Background features never ask by themselves for anything the walkthrough put to you (`permissions.asked`); features you start still ask when first used (a screenshot, a recording, dragging a window, an app's volume, the Keychain for Claude or Gemini usage). A denied one shows what to allow and where.
 - Run it from `notchbase.app`: permissions belong to the app bundle, and a bare binary can't be installed.
 
 **Installing, updating, uninstalling**

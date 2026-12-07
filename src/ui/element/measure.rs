@@ -81,6 +81,7 @@ impl Measure<'_> {
             Node::List { children } => vec2(max, children.iter().map(|child| self.list_row(child, max)).sum()),
             Node::Adaptive { notch, island } => self.size(self.pick(notch, island), max),
             Node::Keyed { child, .. } => self.size(child, max),
+            Node::Swap { id, key, child } => super::swap::size(self, id, key, child, max),
             Node::Pan { child, .. } => vec2(max, self.size(child, super::pan::UNBOUNDED).y),
             Node::Spacer { size } => Vec2::splat(size.unwrap_or(0.0)),
             Node::Divider => vec2(max, DIVIDER_H),
@@ -195,7 +196,7 @@ pub fn fills(node: &Node) -> bool {
         Node::Spacer { size } => size.is_none(),
         Node::Text(text) => text.wrap,
         Node::Frame { width, .. } => width.is_none(),
-        Node::Keyed { child, .. } => fills(child),
+        Node::Keyed { child, .. } | Node::Swap { child, .. } => fills(child),
         _ => false,
     }
 }
@@ -204,7 +205,7 @@ fn flexes(node: &Node) -> bool {
     match node {
         Node::Spacer { size } => size.is_none(),
         Node::Slider { .. } | Node::TextInput { .. } | Node::Progress { .. } => true,
-        Node::Keyed { child, .. } => flexes(child),
+        Node::Keyed { child, .. } | Node::Swap { child, .. } => flexes(child),
         _ => false,
     }
 }
@@ -212,7 +213,7 @@ fn flexes(node: &Node) -> bool {
 fn shrinks(node: &Node) -> bool {
     match node {
         Node::Text(_) | Node::Dropdown { compact: false, .. } => true,
-        Node::Keyed { child, .. } => shrinks(child),
+        Node::Keyed { child, .. } | Node::Swap { child, .. } => shrinks(child),
         _ => false,
     }
 }

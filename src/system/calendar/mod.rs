@@ -2,6 +2,7 @@
 
 mod change;
 mod watch;
+#[cfg(any(target_os = "macos", test))]
 mod window;
 
 #[cfg(target_os = "macos")]

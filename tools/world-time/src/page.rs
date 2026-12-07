@@ -24,6 +24,9 @@ const NAME: f32 = 17.0;
 const NUMBER: f32 = 13.0;
 const SMALL: f32 = 10.0;
 const NOTE_GAP: f32 = 6.0;
+const NAME_GAP: f32 = 12.0; // the least air between a city and the time on its right
+const NAME_LEAST: f32 = 40.0;
+const ESTIMATE_SAFETY: f32 = 1.04;
 const UPPER: f32 = 12.0;
 const LOWER: f32 = 26.0;
 const STEP_MIN: f32 = 5.0; // the cursor reads in 5 minute steps
@@ -34,6 +37,31 @@ const DAY: u32 = 24;
 const HOW: &str = "Move over the hours to read a time. Drag to scroll.";
 const NOT_FOUND: &str = "Not found. Try a bigger city nearby.";
 const NO_CITIES: &str = "Add cities in Settings to compare them.";
+
+/// How wide `words` draw at `size`, roughly. The tool has no font to measure with, so each letter counts for
+/// about what it takes in the UI face, and a little extra keeps the guess on the safe side.
+fn estimate(words: &str, size: f32, semibold: bool) -> f32 {
+    let weight = if semibold { 1.06 } else { 1.0 };
+    let em = |letter: char| match letter {
+        'i' | 'l' | 'j' | 't' | 'f' | 'I' | '.' | ',' | ':' | ';' | '\'' | '!' | '|' | ' ' => 0.3,
+        'm' | 'w' | 'M' | 'W' | '@' => 0.85,
+        '\u{1100}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}' | '\u{ff00}'..='\u{ffef}' => 1.05,
+        letter if letter.is_uppercase() => 0.68,
+        letter if letter.is_ascii_digit() => 0.58,
+        _ => 0.56,
+    };
+    words.chars().map(em).sum::<f32>() * size * weight * ESTIMATE_SAFETY
+}
+
+/// How much of the line a city's name may take: what's left of it once the time on the right and the zone
+/// beside the name are counted, with a gutter between.
+fn name_room(right: &[(&str, f32, bool)], beside: &str) -> f32 {
+    let shown: Vec<f32> =
+        right.iter().filter(|(words, ..)| !words.is_empty()).map(|(w, size, bold)| estimate(w, *size, *bold)).collect();
+    let right_width = shown.iter().sum::<f32>() + shown.len().saturating_sub(1) as f32 * NOTE_GAP;
+    let beside = if beside.is_empty() { 0.0 } else { estimate(beside, SMALL, false) + NOTE_GAP };
+    (WIDTH - NAME_AT - right_width - NAME_GAP - beside).max(NAME_LEAST)
+}
 
 struct Cursor {
     at: i64,
@@ -84,23 +112,24 @@ impl View<'_> {
         let small = |words: String| draw::text(words, 0.0, 0.0).size(SMALL).color(Tone::Secondary);
         let name = draw::text(place.name.clone(), 0.0, 0.0).size(NAME).semibold();
         let Some(zone) = &place.zone else {
-            let name = draw::run([name.color(Tone::Tertiary)], NAME_AT, middle).anchor(Anchor::Left);
+            let room = name_room(&[(NOT_FOUND, SMALL, false)], "");
+            let name = draw::run([name.color(Tone::Tertiary).wrap(room)], NAME_AT, middle).anchor(Anchor::Left);
             return vec![name, draw::run([small(NOT_FOUND.to_owned())], WIDTH, middle).anchor(Anchor::Right)];
         };
         let shown = cursor.map_or_else(|| self.shown(), |cursor| cursor.at);
         let read = if cursor.is_some() { Tone::Yellow } else { Tone::Primary };
-        let (clock, half) = strip::clock(shown, zone, self.full_day);
+        let (clock, half_words) = strip::clock(shown, zone, self.full_day);
         let mark = match strip::gap(shown, self.home, zone) {
             Some(gap) => draw::text(gap, GUTTER, middle).size(SMALL).color(Tone::Secondary).centered(),
             None => draw::circle(GUTTER, middle, HOME_DOT).fill(Tone::White),
         };
-        let half = (!half.is_empty()).then(|| small(half.to_lowercase()));
-        let time = [small(strip::date(shown, zone)), draw::text(clock, 0.0, 0.0).size(NAME).semibold().color(read)];
+        let half = (!half_words.is_empty()).then(|| small(half_words.to_lowercase()));
+        let (date, abbreviation) = (strip::date(shown, zone), strip::abbreviation(shown, zone));
+        let room = name_room(&[(&date, SMALL, false), (&clock, NAME, true), (half_words, SMALL, false)], &abbreviation);
+        let time = [small(date), draw::text(clock, 0.0, 0.0).size(NAME).semibold().color(read)];
         vec![
             mark,
-            draw::run([name, small(strip::abbreviation(shown, zone))], NAME_AT, middle)
-                .anchor(Anchor::Left)
-                .gap(NOTE_GAP),
+            draw::run([name.wrap(room), small(abbreviation)], NAME_AT, middle).anchor(Anchor::Left).gap(NOTE_GAP),
             draw::run(time.into_iter().chain(half), WIDTH, middle).anchor(Anchor::Right).gap(NOTE_GAP),
         ]
     }
@@ -230,4 +259,75 @@ fn cell(hour: &Hour, chosen: bool, middle: f32, top: f32) -> [Shape; 2] {
         if size == NUMBER { words.semibold() } else { words }
     };
     [line(&hour.top, above, upper, UPPER), line(&hour.bottom, below, lower, LOWER)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_of(shape: &Shape) -> &[Shape] {
+        let Shape::Run { parts, .. } = shape else { panic!("a run: {shape:?}") };
+        parts
+    }
+
+    #[test]
+    fn a_long_name_is_capped_before_the_time() {
+        let room = name_room(&[("Tue 8", SMALL, false), ("12:34", NAME, true), ("pm", SMALL, false)], "EST");
+        assert!(room > 100.0 && room < WIDTH - NAME_AT - 100.0, "{room}");
+        let long = estimate("Port-au-Prince Metropolitan Region", NAME, true);
+        assert!(long > room, "a name this long needs the cap: {long} against {room}");
+    }
+
+    #[test]
+    fn ordinary_names_fit_their_room() {
+        // Measured in the app's own face: "San Francisco" at 17 pt semibold draws 105 pt wide, the widest of
+        // the usual cities. The estimate for what is beside it errs wide, so the room it leaves must still hold it.
+        let room = name_room(&[("Wed 30", SMALL, false), ("12:34", NAME, true), ("am", SMALL, false)], "GMT+5:30");
+        assert!(room > 110.0, "{room}");
+        let plain = name_room(&[("Wed 30", SMALL, false), ("12:34", NAME, true)], "EST");
+        assert!(plain > room, "fewer notes, more room");
+    }
+
+    #[test]
+    fn wider_times_leave_less_room() {
+        let short = name_room(&[("Tue 8", SMALL, false), ("9:05", NAME, true)], "");
+        let long = name_room(&[("Wed 30", SMALL, false), ("12:34", NAME, true), ("pm", SMALL, false)], "");
+        assert!(long < short);
+        assert!(
+            name_room(&[("an absurdly long reading that fills the whole line and then some", NAME, true)], "")
+                >= NAME_LEAST
+        );
+    }
+
+    #[test]
+    fn narrow_letters_count_less_than_wide_ones() {
+        assert!(estimate("illil", NAME, false) < estimate("WWWWW", NAME, false) * 0.5);
+        assert!(estimate("12:34", NAME, true) > estimate("12:34", NAME, false));
+        assert_eq!(estimate("", NAME, true), 0.0);
+    }
+
+    #[test]
+    fn headings_cap_the_name_but_not_the_zone() {
+        use crate::zones::Place;
+        let zone = jiff::tz::TimeZone::UTC;
+        let place =
+            Place { name: "A Place With A Truly Extraordinarily Long Name Indeed".into(), zone: Some(zone.clone()) };
+        let view = View {
+            places: &[],
+            home: &zone,
+            now: 1_700_000_000_000,
+            pan: 0.0,
+            chosen: 0,
+            hover: None,
+            full_day: false,
+        };
+        let shapes = view.heading(&place, 11.0, None);
+        let left =
+            shapes.iter().find(|shape| matches!(shape, Shape::Run { anchor: Anchor::Left, .. })).expect("the name run");
+        let [name, abbreviation] = run_of(left) else { panic!("name and zone") };
+        let Shape::Text { width, .. } = name else { panic!("{name:?}") };
+        assert!(width.is_some_and(|room| (NAME_LEAST..WIDTH).contains(&room)), "{width:?}");
+        let Shape::Text { width, .. } = abbreviation else { panic!("{abbreviation:?}") };
+        assert_eq!(*width, None, "the zone keeps its own width");
+    }
 }

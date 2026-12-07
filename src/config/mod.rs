@@ -15,7 +15,7 @@ pub use migrate::LEGACY_FILE;
 #[cfg(test)]
 pub use model::ToolConfig;
 pub use model::{
-    CORE_TABS, Config, DEFAULT_TABS, DockConfig, FindConfig, FindPin, Permissions, SnapConfig, Walkthrough,
+    AgentConfig, CORE_TABS, Config, DEFAULT_TABS, DockConfig, FindConfig, FindPin, Permissions, SnapConfig, Walkthrough,
 };
 pub use store::{ConfigStore, Refresh};
 

@@ -2,13 +2,15 @@
 
 pub(super) mod layouts;
 
-use egui::{Align2, CornerRadius, Painter, Rect, Shadow, Vec2, pos2};
+use std::fmt::Debug;
+use std::hash::Hash;
+
+use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Shadow, Stroke, Vec2, pos2};
 
 use crate::platform::Style;
 use crate::ui::canvas::Canvas;
 use crate::ui::color::{self, label, secondary_label};
 use crate::ui::font;
-use crate::ui::glass::{self, Glass};
 use crate::ui::glyph::{self, Glyph};
 use crate::ui::spring::{lerp, smoothstep};
 use crate::webvideo::Kind;
@@ -38,6 +40,18 @@ const AUDIO_WORD: &str = "Audio";
 const CHOICE_INSET: f32 = 6.0;
 const CHOICE_H: f32 = 58.0;
 const CHOICE_RADIUS: f32 = 14.0;
+/// The closed well is flat: a hint of its tint on the black notch, with a hairline, never glass.
+const WELL_FILL: f32 = 0.035;
+const WELL_EDGE: f32 = 0.2;
+const WELL_EDGE_PULSE: f32 = 0.12;
+const TILE_FILL: f32 = 0.16;
+const TILE_EDGE: f32 = 0.35;
+const HOVER_SECS: f32 = 0.14;
+
+/// Eases toward 1 while `on` and back to 0 after, so a cell or tile doesn't change in one frame.
+pub(super) fn lit(canvas: &Canvas, key: impl Hash + Debug, on: bool) -> f32 {
+    canvas.painter().ctx().animate_bool_with_time(Id::new(("notchbase.well", key)), on, HOVER_SECS)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct WellFace {
@@ -138,7 +152,9 @@ impl Notch {
         let glow = Shadow { offset: [0, 0], blur: 18, spread: 0, color: tint.gamma_multiply(0.16 + 0.10 * pulse) };
         let radius = (body_radius - WELL_INSET).max(12.0);
         canvas.add(glow.as_shape(well, CornerRadius::same(radius.round() as u8)));
-        glass::paint(canvas, well, radius, Glass::tinted_by(tint));
+        canvas.rect(well, radius, Color32::BLACK);
+        canvas.rect(well, radius, tint.gamma_multiply(WELL_FILL));
+        canvas.rect_stroke(well, radius, Stroke::new(1.0, tint.gamma_multiply(WELL_EDGE + WELL_EDGE_PULSE * pulse)));
     }
 
     fn paint_video_prompt(&self, canvas: &mut Canvas, well: Rect, site: crate::webvideo::Site) {
@@ -147,13 +163,13 @@ impl Notch {
         for (kind, glyph, word) in [(Kind::Video, Glyph::Film, VIDEO_WORD), (Kind::Audio, Glyph::Waveform, AUDIO_WORD)]
         {
             let tile = video_tile(well, kind);
-            let aimed = self.video_aim == Some(kind);
-            if aimed {
-                glass::paint(canvas, tile, CHOICE_RADIUS, Glass::tinted_by(tint));
-                canvas.rect(tile, CHOICE_RADIUS, tint.gamma_multiply(0.16));
+            let aimed = lit(canvas, ("tile", kind as u8), self.video_aim == Some(kind));
+            if aimed > 0.001 {
+                canvas.rect(tile, CHOICE_RADIUS, tint.gamma_multiply(TILE_FILL * aimed));
+                canvas.rect_stroke(tile, CHOICE_RADIUS, Stroke::new(1.0, tint.gamma_multiply(TILE_EDGE * aimed)));
             }
-            let ink = if aimed { label() } else { secondary_label() };
-            let lift = if aimed { bob * 0.5 } else { 0.0 };
+            let ink = color::mix(secondary_label(), label(), aimed);
+            let lift = bob * 0.5 * aimed;
             glyph::paint(canvas, glyph, pos2(tile.center().x, tile.top() + 21.0 + lift), 20.0, ink);
             canvas.text(pos2(tile.center().x, tile.top() + 45.0), Align2::CENTER_CENTER, word, font::headline(), ink);
         }
@@ -228,7 +244,98 @@ mod tests {
     use crate::bridge::Page;
     use crate::notch::Mode;
     use crate::notch::tests::fixtures::{island, settle};
+    use crate::ui::canvas::Canvas;
     use crate::webvideo::Kind;
+
+    /// Meshes as big as `area`: glass slabs, which the closed notch must never paint.
+    fn slabs(shapes: &[egui::Shape], area: egui::Rect) -> usize {
+        let big = |shape: &&egui::Shape| {
+            matches!(shape, egui::Shape::Mesh(_)) && {
+                let seen = shape.visual_bounding_rect();
+                seen.width() >= area.width() * 0.9 && seen.height() >= area.height() * 0.9
+            }
+        };
+        shapes.iter().filter(big).count()
+    }
+
+    fn painted(n: &crate::notch::Notch, paint: impl Fn(&crate::notch::Notch, &mut Canvas)) -> Vec<egui::Shape> {
+        let ctx = egui::Context::default();
+        crate::ui::font::install(&ctx);
+        let mut shapes = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut canvas = Canvas::new(ui.painter());
+            paint(n, &mut canvas);
+            shapes = canvas.shapes;
+        });
+        output.textures_delta.clear();
+        shapes
+    }
+
+    #[test]
+    fn closed_well_is_black_not_glass() {
+        use crate::webvideo::Site;
+        let mut n = island();
+        n.set_drop_video(Some(Site::YouTube));
+        n.aim_video(Some(Kind::Video));
+        let well = n.drop_well(n.body_rect(n.drop_geometry()));
+        let shapes = painted(&n, |n, canvas| {
+            n.paint_well(canvas, well, 30.0);
+            n.paint_video_prompt(canvas, well, Site::YouTube);
+        });
+        assert_eq!(slabs(&shapes, well), 0, "the well is flat");
+        assert_eq!(slabs(&shapes, video_tile(well, Kind::Video)), 0, "and so is the tile that is aimed at");
+        let egui::Shape::Rect(shadow) = &shapes[0] else { panic!("the glow first") };
+        assert!(shadow.fill.a() < 80, "the glow is faint");
+        let egui::Shape::Rect(floor) = &shapes[1] else { panic!("the black floor") };
+        assert_eq!((floor.fill, floor.rect), (egui::Color32::BLACK, well), "the well stands on solid black");
+    }
+
+    #[test]
+    fn layout_cells_glide_into_hover() {
+        let mut n = island();
+        n.set_window_drag(true);
+        let well = n.drop_well(n.body_rect(n.drop_geometry()));
+        let ctx = egui::Context::default();
+        crate::ui::font::install(&ctx);
+        let wide = |n: &crate::notch::Notch, time: f64| {
+            let mut widest = 0.0f32;
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut canvas = Canvas::new(ui.painter());
+                n.layouts_ui(&mut canvas, well);
+                for shape in &canvas.shapes {
+                    if let egui::Shape::Rect(cell) = shape {
+                        widest = widest.max(cell.rect.width());
+                    }
+                }
+            });
+            output.textures_delta.clear();
+            widest
+        };
+        let rest = wide(&n, 1.0);
+        n.hover_pick(Some(crate::notch::Pick::Auto));
+        let first = wide(&n, 1.01);
+        let later = wide(&n, 1.5);
+        assert!(first < later, "the cell doesn't jump out in one frame: {first} then {later}");
+        assert!(first < rest + 2.0 * super::layouts::CELL_GROW - 1.0, "{first} from {rest}");
+        assert!((later - rest - 2.0 * super::layouts::CELL_GROW).abs() < 0.01, "{later} from {rest}");
+    }
+
+    #[test]
+    fn displays_are_asked_once_per_drag() {
+        let mut n = island();
+        n.set_window_drag(true);
+        assert!(n.several_screens.get().is_none(), "a new drag asks again");
+        n.several_screens.set(Some(true));
+        assert!(n.caption().0.contains("next display"), "a kept answer is used, not the system asked again");
+        n.several_screens.set(Some(false));
+        assert!(!n.caption().0.contains("next display"));
+        n.set_window_drag(false);
+        assert!(n.several_screens.get().is_none(), "the answer doesn't outlive the drag");
+        n.several_screens.set(Some(true));
+        n.restyle(crate::platform::Style::Notch, Some(egui::vec2(200.0, 38.0)));
+        assert!(n.several_screens.get().is_none(), "a display change asks again");
+    }
 
     #[test]
     fn drop_opens_shelf_in_place() {

@@ -1,25 +1,15 @@
 //! One refresh: find the Codex home, scan its newest logs, and place the windows in the 5-hour and weekly slots.
 
-use std::env;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::time::SystemTime;
 
 use super::scan::{self, Cache, Scan};
-use super::state::{Outcome, Shared};
-use super::{home, lock, slots};
+use super::slots;
+use super::state::Outcome;
 
 const UNREADABLE: &str = "Couldn't read Codex usage";
 
-pub(super) fn refresh(shared: &Mutex<Shared>) {
-    let mut cache = std::mem::take(&mut lock(shared).cache);
-    let outcome = check(home::locate(|name| env::var_os(name)), &mut cache, SystemTime::now());
-    let mut shared = lock(shared);
-    shared.cache = cache;
-    shared.apply(outcome);
-}
-
-fn check(home: Option<PathBuf>, cache: &mut Cache, now: SystemTime) -> Outcome {
+pub(super) fn check(home: Option<PathBuf>, cache: &mut Cache, now: SystemTime) -> Outcome {
     let Some(home) = home else {
         return Outcome::Empty;
     };

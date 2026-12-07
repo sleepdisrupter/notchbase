@@ -9,15 +9,26 @@ use super::group::Group;
 use super::item::Item;
 use crate::bridge::PanelData;
 use crate::ui::list::Lit;
+use crate::ui::motion;
+use crate::ui::spring::{Spring, UNIT_PRECISION};
 
 const SPOT: &str = "notchbase.settings.spot";
 const CRUMB: &str = " \u{203a} ";
 
-#[derive(Default)]
 pub(super) struct Search {
     pub(super) query: String,
     /// The chip picked under the field: only this group's results.
     pub(super) only: Option<Group>,
+    /// 0 while the home shows its tiles and 1 while it shows what the search found, easing between the two.
+    pub(super) blend: Spring,
+    /// What the search held when it was emptied, so its results can fade out instead of vanishing.
+    gone: Option<(String, Option<Group>)>,
+}
+
+impl Default for Search {
+    fn default() -> Self {
+        Self { query: String::new(), only: None, blend: Spring::new(0.0, motion::SMOOTH, UNIT_PRECISION), gone: None }
+    }
 }
 
 impl Search {
@@ -26,6 +37,11 @@ impl Search {
     }
 
     pub(super) fn set(&mut self, query: String) {
+        if query.trim().is_empty() {
+            self.keep_for_fade();
+        } else {
+            self.gone = None;
+        }
         if query.trim() != self.query.trim() {
             self.only = None;
         }
@@ -33,7 +49,39 @@ impl Search {
     }
 
     pub(super) fn clear(&mut self) {
+        self.keep_for_fade();
+        self.query.clear();
+        self.only = None;
+    }
+
+    /// Empties the search with nothing left to fade, as the page is left.
+    pub(super) fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    fn keep_for_fade(&mut self) {
+        if self.is_on() {
+            self.gone = Some((self.query.clone(), self.only));
+        }
+    }
+
+    /// Eases toward the results while something is typed and back to the tiles when it isn't.
+    pub(super) fn step(&mut self, dt: f32) {
+        self.blend.animate_to(if self.is_on() { 1.0 } else { 0.0 }, motion::SMOOTH);
+        self.blend.step(dt);
+        if self.blend.value <= 0.0 && !self.is_on() {
+            self.gone = None;
+        }
+    }
+
+    pub(super) fn is_fading(&self) -> bool {
+        !self.blend.is_settled()
+    }
+
+    /// The results fading out after the search was emptied: what it was, and the chip that was picked.
+    pub(super) fn leaving(&self) -> Option<Self> {
+        let (query, only) = self.gone.clone().filter(|_| !self.is_on())?;
+        Some(Self { query, only, ..Self::default() })
     }
 }
 
@@ -196,5 +244,39 @@ mod tests {
         assert!(search.is_on());
         search.clear();
         assert!(!search.is_on());
+    }
+
+    #[test]
+    fn emptied_search_fades_out_what_it_found() {
+        let mut search = Search::default();
+        search.set("dock".into());
+        search.only = Some(Group::Dock);
+        for _ in 0..120 {
+            search.step(1.0 / 60.0);
+        }
+        assert!(search.blend.value > 0.99 && search.leaving().is_none());
+        search.clear();
+        let gone = search.leaving().expect("the results have not gone yet");
+        assert_eq!((gone.query.as_str(), gone.only), ("dock", Some(Group::Dock)));
+        search.step(1.0 / 60.0);
+        assert!(search.blend.value > 0.0 && search.blend.value < 1.0, "fading, not gone: {}", search.blend.value);
+        assert!(search.is_fading());
+        for _ in 0..120 {
+            search.step(1.0 / 60.0);
+        }
+        assert!(search.blend.value <= 0.001 && !search.is_fading());
+        assert!(search.leaving().is_none(), "nothing left to fade once the tiles are back");
+    }
+
+    #[test]
+    fn typing_again_stops_the_fade_out() {
+        let mut search = Search::default();
+        search.set("dock".into());
+        search.set(String::new());
+        assert!(search.leaving().is_some(), "backspacing to nothing fades too");
+        search.set("d".into());
+        assert!(search.leaving().is_none());
+        search.reset();
+        assert!(!search.is_on() && search.leaving().is_none() && !search.is_fading());
     }
 }

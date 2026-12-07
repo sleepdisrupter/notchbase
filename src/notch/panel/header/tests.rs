@@ -26,6 +26,29 @@ fn island_row_clears_gear() {
 }
 
 #[test]
+fn island_header_is_centered_in_its_band() {
+    let n = Notch::with_preview(Style::Island, None, None);
+    let (header, panel) = (n.header(), n.body_rect(n.expanded_geometry()));
+    let middle = panel.top() + n.header_height() * 0.5;
+    assert_eq!(header.bar.center().y, middle, "as much room above the tabs as under them");
+    assert_eq!((header.gear.center().y, header.find.center().y), (middle, middle));
+    assert_eq!(header.bar.top() - panel.top(), header.body_top - header.bar.bottom());
+}
+
+#[test]
+fn seven_or_more_tabs_keep_their_icons_apart() {
+    let mut n = Notch::with_preview(Style::Island, None, None);
+    let tab = n.tabs[0].clone();
+    for count in 7..=9 {
+        n.tabs = vec![tab.clone(); count];
+        let header = n.header();
+        let slot = layout(header.bar, count)[0].width();
+        assert!(slot >= ICON * 2.0, "{count} tabs leave {slot}pt each");
+        assert!(header.bar.left() >= header.find.right() && header.bar.right() <= header.gear.left());
+    }
+}
+
+#[test]
 fn crowded_row_shrinks_evenly() {
     let lane = Lane { left: 16.0, right: 300.0, anchor: 186.0, center_y: 20.0 };
     let few = row(lane, 6.0);

@@ -1,0 +1,7 @@
+{
+  // Qwen Code
+  "theme": "dark",
+  "mcpServers": {
+    "docs": { "command": "docs-mcp", "trust": true }
+  }
+}

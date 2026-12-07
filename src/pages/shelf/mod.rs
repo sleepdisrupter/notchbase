@@ -101,8 +101,13 @@ impl Default for ShelfPage {
 }
 
 impl ShelfPage {
+    /// The tall layout stays until the last tile has folded away, so nothing is cut off by a panel shrinking early.
     pub fn height(&self, shelf: &Shelf, _width: f32) -> f32 {
-        if shelf.items().is_empty() { EMPTY_H } else { TILES_H + STATUS_GAP + STATUS_H + BUTTONS_GAP + BUTTONS_H }
+        if shelf.items().is_empty() && self.tiles.is_empty() {
+            EMPTY_H
+        } else {
+            TILES_H + STATUS_GAP + STATUS_H + BUTTONS_GAP + BUTTONS_H
+        }
     }
 
     pub fn is_animating(&self) -> bool {
@@ -117,6 +122,7 @@ impl ShelfPage {
     }
 
     pub fn rest(&mut self) {
+        self.tiles.snap();
         self.liftoff.rest();
     }
 
@@ -148,7 +154,8 @@ impl ShelfPage {
         let buttons = Rect::from_min_size(pos2(ctx.rect.left(), line.bottom() + BUTTONS_GAP), vec2(width, BUTTONS_H));
         let feed = Feed { items, busy: busy.as_ref(), notice };
         if items.is_empty() {
-            paint_empty(ctx.canvas, ctx.rect, smoothstep(EMPTY_FROM, 1.0, 1.0 - self.tiles.most_shown()));
+            let well = Rect::from_min_size(ctx.rect.min, vec2(ctx.rect.width(), EMPTY_H));
+            paint_empty(ctx.canvas, well, smoothstep(EMPTY_FROM, 1.0, 1.0 - self.tiles.most_shown()));
             self.tiles_ui(ctx, row, items, false, &mut actions);
             self.status_leaves(ctx, line, &feed);
             self.buttons_leave(ctx, buttons, &feed);

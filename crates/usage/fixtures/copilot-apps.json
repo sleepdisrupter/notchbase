@@ -1,0 +1,4 @@
+{
+  "github.com:Iv1.b507a08c87ecfe98": {"user": "octocat", "oauth_token": "ghu_fixtureToken123", "githubAppId": "Iv1.b507a08c87ecfe98"},
+  "ghe.example.com:Iv1.other": {"user": "enterprise", "oauth_token": "ghu_enterprise", "githubAppId": "Iv1.other"}
+}

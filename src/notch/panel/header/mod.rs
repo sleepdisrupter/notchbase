@@ -65,7 +65,10 @@ impl Notch {
         let body_top = panel.top() + self.header_height();
         let (center_y, gear_y) = match self.style {
             Style::Notch => (panel.top() + self.notch.y + 19.0, panel.top() + self.notch.y * 0.5),
-            Style::Island => (panel.top() + 23.0, panel.top() + 23.0),
+            Style::Island => {
+                let middle = panel.top() + self.header_height() * 0.5;
+                (middle, middle)
+            }
         };
         let gear = Rect::from_center_size(pos2(panel.right() - PAD - GEAR * 0.5, gear_y), Vec2::splat(GEAR));
         let find = Rect::from_center_size(pos2(panel.left() + PAD + GEAR * 0.5, gear_y), Vec2::splat(GEAR));

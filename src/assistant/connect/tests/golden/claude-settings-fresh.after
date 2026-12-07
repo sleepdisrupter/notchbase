@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "allow": ["mcp__notchbase__notch_notify", "mcp__notchbase__notch_progress", "mcp__notchbase__notch_done", "mcp__notchbase__notch_ask"]
+  }
+}

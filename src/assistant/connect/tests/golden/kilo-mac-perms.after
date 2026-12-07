@@ -1,0 +1,17 @@
+// Kilo
+{
+  "permission": {
+    "bash": "ask", // always ask
+    "notchbase_notch_notify": "allow",
+    "notchbase_notch_progress": "allow",
+    "notchbase_notch_done": "allow",
+    "notchbase_notch_ask": "allow"
+  },
+  "mcp": {
+    "notchbase": {
+      "type": "local",
+      "command": ["/Applications/notchbase.app/Contents/MacOS/notchbase", "mcp"],
+      "enabled": true
+    }
+  }
+}

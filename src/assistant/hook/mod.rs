@@ -1,14 +1,25 @@
-//! The hook client: `notchbase hook claude` or `notchbase hook codex`, run by the assistant with the payload on stdin.
-//! It always exits 0 and prints nothing or a valid decision, so a problem here never blocks the assistant.
+//! The hook client: `notchbase hook <agent>`, run by the agent with the payload on stdin. It always exits 0 and prints
+//! nothing or a valid decision, so a problem here never blocks the agent. Each agent has an adapter in its own file
+//! that reads its payloads and renders its replies.
 
-mod claude;
+pub(super) mod auggie;
+pub(super) mod claude;
 mod client;
-mod codex;
+pub(super) mod codex;
+pub(super) mod copilot;
+pub(super) mod cursor;
 mod describe;
+pub(super) mod droid;
 mod fingerprint;
+pub(super) mod gemini;
+pub(super) mod junie;
+pub(super) mod kiro;
+pub(super) mod qwen;
 mod render;
 mod window;
 
+#[cfg(test)]
+mod other_agents;
 #[cfg(test)]
 mod tests;
 
@@ -20,27 +31,38 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use super::endpoint;
-use super::prompt::Provider;
+use super::provider::Provider;
+use super::registry;
 use super::wire::{Event, Signal};
 use render::Render;
 
 const HOOK: &str = "hook";
 const MAX_PAYLOAD: u64 = 64 * 1024 * 1024;
 
-struct Plan {
+pub(super) struct Plan {
     event: Event,
     render: Render,
+}
+
+/// How one agent's hooks are read. Registered in `registry.rs`.
+pub(super) struct Adapter {
+    /// Reads a payload from stdin, or None for an event notchbase doesn't use.
+    pub(super) plan: fn(&Value, u64) -> Option<Plan>,
+    /// For an agent that passes its JSON as an argument instead of stdin, like Codex's legacy notify program.
+    pub(super) notify: Option<fn(&str, u64) -> Option<Plan>>,
 }
 
 impl Plan {
     fn new(provider: Provider, payload: &Value, started_ms: u64, signal: Signal, render: Render) -> Self {
         let owned = |field| text(payload, field).map(str::to_owned);
+        // Cursor and Augment name the project in `workspace_roots` and have no `cwd` on every event.
+        let root = || payload.get("workspace_roots")?.as_array()?.first()?.as_str().map(str::to_owned);
         let event = Event {
             provider,
             session: owned("session_id").unwrap_or_default(),
             agent: owned("agent_id"),
             agent_type: owned("agent_type"),
-            cwd: owned("cwd").unwrap_or_default(),
+            cwd: owned("cwd").or_else(root).unwrap_or_default(),
             started_ms,
             window: None,
             signal,
@@ -71,21 +93,16 @@ pub(super) fn run_from_args() -> Option<i32> {
 }
 
 pub(super) fn respond(args: &[String], input: impl Read, dir: Option<&Path>) -> Option<String> {
-    let provider = match args.first()?.as_str() {
-        "claude" => Provider::Claude,
-        "codex" => Provider::Codex,
-        _ => return None,
-    };
+    let provider = Provider::from_key(args.first()?)?;
+    let adapter = &registry::entry(provider).hook;
     let started_ms = now_ms();
-    // Codex's legacy notify program passes its JSON as an argument instead of stdin.
-    let notice = args.get(1).filter(|_| provider == Provider::Codex);
+    let notice = args.get(1).zip(adapter.notify);
     let payload = if notice.is_none() { read_payload(input) } else { None };
-    // No assistant.json means notchbase isn't running, so the assistant asks on its own.
+    // No assistant.json means notchbase isn't running, so the agent asks on its own.
     let endpoint = endpoint::read(dir?)?;
-    let mut plan = match (provider, notice) {
-        (Provider::Codex, Some(notice)) => codex::notify(notice, started_ms),
-        (Provider::Claude, _) => claude::plan(&payload?, started_ms),
-        (Provider::Codex, None) => codex::plan(&payload?, started_ms),
+    let mut plan = match notice {
+        Some((argument, notify)) => notify(argument, started_ms),
+        None => (adapter.plan)(&payload?, started_ms),
     }?;
     plan.event.window = window::owner();
     client::deliver(&endpoint, plan)

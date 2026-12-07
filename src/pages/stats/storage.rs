@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use egui::epaint::RectShape;
 use egui::{
@@ -15,6 +16,7 @@ use crate::pages::PageCtx;
 use crate::stats::{Item, Part, PartUsage, Resource, Snapshot};
 use crate::ui::canvas::{Canvas, fade};
 use crate::ui::glyph::{self, Glyph};
+use crate::ui::handover::{Handover, Part as Handing};
 use crate::ui::spring::{POINT_PRECISION, Spring, UNIT_PRECISION};
 use crate::ui::{color, controls, font, metrics, motion};
 
@@ -49,6 +51,14 @@ struct Slice {
     opens: bool,
 }
 
+/// What the row above the list says: "Storage" and how full, or a part's name with its size and a way back.
+#[derive(Clone, Default, PartialEq, Debug)]
+struct Head {
+    title: String,
+    value: String,
+    back: bool,
+}
+
 struct Icon {
     source: Arc<ColorImage>,
     texture: TextureHandle,
@@ -61,6 +71,9 @@ pub(super) struct StorageList {
     from: f32,
     chosen: Option<Part>,
     icons: HashMap<String, Icon>,
+    head: Handover<Head>,
+    head_part: Option<Part>,
+    head_now: Head,
 }
 
 impl Default for StorageList {
@@ -72,6 +85,9 @@ impl Default for StorageList {
             from: 1.0,
             chosen: None,
             icons: HashMap::new(),
+            head: Handover::default(),
+            head_part: None,
+            head_now: Head::default(),
         }
     }
 }
@@ -82,7 +98,10 @@ impl StorageList {
     }
 
     pub(super) fn is_animating(&self) -> bool {
-        !self.open.is_settled() || !self.enter.is_settled() || !self.rows.is_settled()
+        !self.open.is_settled()
+            || !self.enter.is_settled()
+            || !self.rows.is_settled()
+            || self.head.is_moving(Instant::now())
     }
 
     pub(super) fn ui(&mut self, ctx: &mut PageCtx<'_>, stats: &Snapshot, top_left: Pos2, width: f32) -> Vec<Action> {
@@ -118,7 +137,7 @@ impl StorageList {
         let mut actions = Vec::new();
         let head = Rect::from_min_size(top, vec2(width, ROW_H));
         let mark = ctx.canvas.mark();
-        let back = head_row(ctx, stats, detail, head, live);
+        let back = self.head_row(ctx, head_view(stats, detail), head, live);
         let bar = Rect::from_min_size(head.left_bottom(), vec2(width, BAR_ROW_H));
         paint_bar(ctx.ui, ctx.canvas, bar, (&slices, stats), self.chosen);
         ctx.canvas.since(mark).iter_mut().for_each(|shape| fade(shape, opened));
@@ -160,6 +179,29 @@ impl StorageList {
             self.step_to(chosen);
         }
         actions
+    }
+
+    /// The row above the list. Going into a part or back out hands one over to the other, the way words do
+    /// elsewhere, so the title, the chevron and the size at the right edge never swap in a single frame.
+    fn head_row(&mut self, ctx: &mut PageCtx<'_>, head: Head, row: Rect, live: bool) -> bool {
+        let part = self.chosen.filter(|_| head.back);
+        if part != self.head_part {
+            let direction = if part.is_some() { 1.0 } else { -1.0 };
+            self.head.hand_over(std::mem::replace(&mut self.head_now, head.clone()), direction, ctx.now);
+            self.head_part = part;
+        }
+        self.head_now = head.clone();
+        if let Some((old, handing)) = self.head.leaving(ctx.now) {
+            let mark = ctx.canvas.mark();
+            paint_head(ctx.canvas, old, row.translate(vec2(handing.shift * SLIDE, 0.0)), None);
+            ctx.canvas.since(mark).iter_mut().for_each(|shape| fade(shape, handing.alpha));
+        }
+        let Handing { alpha, shift } = self.head.arriving(ctx.now);
+        let mark = ctx.canvas.mark();
+        let back = if head.back && live { Some(row) } else { None }.map(|row| hover_back(ctx, row));
+        paint_head(ctx.canvas, &head, row.translate(vec2(shift * SLIDE, 0.0)), back.as_ref().map(|back| back.0));
+        ctx.canvas.since(mark).iter_mut().for_each(|shape| fade(shape, alpha));
+        back.is_some_and(|back| back.1)
     }
 
     fn step_to(&mut self, chosen: Option<Part>) {
@@ -209,25 +251,36 @@ impl StorageList {
     }
 }
 
-fn head_row(ctx: &mut PageCtx<'_>, stats: &Snapshot, detail: Option<&PartUsage>, row: Rect, live: bool) -> bool {
-    let Some(usage) = detail else {
-        let c = &mut *ctx.canvas;
-        c.text(row.left_center(), Align2::LEFT_CENTER, TITLE, font::headline(), color::label());
-        let status = if stats.storage.measuring { MEASURING.to_owned() } else { summary(stats) };
-        c.text(row.right_center(), Align2::RIGHT_CENTER, status, font::body(), color::tertiary_label());
-        return false;
-    };
+fn head_view(stats: &Snapshot, detail: Option<&PartUsage>) -> Head {
+    match detail {
+        Some(usage) => Head { title: usage.part.title().to_owned(), value: format_bytes(usage.size), back: true },
+        None => Head {
+            title: TITLE.to_owned(),
+            value: if stats.storage.measuring { MEASURING.to_owned() } else { summary(stats) },
+            back: false,
+        },
+    }
+}
+
+/// How lit the way back is, and whether it was clicked.
+fn hover_back(ctx: &mut PageCtx<'_>, row: Rect) -> (f32, bool) {
     let id = Id::new("notchbase.stats.storage.head");
-    let lit = row.expand2(vec2(ROW_BLEED, 0.0));
-    let back = live.then(|| ctx.ui.interact(lit, id, Sense::click()));
-    let hover = controls::animate(ctx.ui, id.with("hover"), back.as_ref().is_some_and(|r| r.hovered()));
-    let c = &mut *ctx.canvas;
-    controls::row_highlight(c, lit, hover);
+    let response = ctx.ui.interact(row.expand2(vec2(ROW_BLEED, 0.0)), id, Sense::click());
+    (controls::animate(ctx.ui, id.with("hover"), response.hovered()), response.clicked())
+}
+
+fn paint_head(c: &mut Canvas, head: &Head, row: Rect, hover: Option<f32>) {
+    if !head.back {
+        c.text(row.left_center(), Align2::LEFT_CENTER, &head.title, font::headline(), color::label());
+        c.text(row.right_center(), Align2::RIGHT_CENTER, &head.value, font::body(), color::tertiary_label());
+        return;
+    }
+    let hover = hover.unwrap_or(0.0);
+    controls::row_highlight(c, row.expand2(vec2(ROW_BLEED, 0.0)), hover);
     let chevron = color::mix(color::secondary_label(), color::label(), hover);
     glyph::paint(c, Glyph::ChevronLeft, icon_center(row), ICON_GLYPH, chevron);
-    c.text(name_at(row), Align2::LEFT_CENTER, usage.part.title(), font::headline(), color::label());
-    c.text(value_at(row), Align2::RIGHT_CENTER, format_bytes(usage.size), font::body(), color::secondary_label());
-    back.is_some_and(|r| r.clicked())
+    c.text(name_at(row), Align2::LEFT_CENTER, &head.title, font::headline(), color::label());
+    c.text(value_at(row), Align2::RIGHT_CENTER, &head.value, font::body(), color::secondary_label());
 }
 
 fn part_row(ctx: &mut PageCtx<'_>, slice: &Slice, row: Rect, live: bool) -> bool {
@@ -340,6 +393,7 @@ fn summary(stats: &Snapshot) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::harness::{Harness, PAGE, press, release};
     use crate::stats::Storage;
 
     const GB: u64 = 1_000_000_000;
@@ -388,6 +442,57 @@ mod tests {
         assert_eq!(slices.last().map(|slice| slice.part), Some(Part::System));
         let listed: u64 = slices.iter().map(|slice| slice.size).sum();
         assert_eq!(listed, 400 * GB, "every used byte is in exactly one slice");
+    }
+
+    #[test]
+    fn head_says_what_the_list_is_showing() {
+        let stats = stats(vec![usage(Part::Apps, 30, 2)], false);
+        let home = head_view(&stats, None);
+        assert_eq!((home.title.as_str(), home.value.as_str(), home.back), ("Storage", "400 GB of 500 GB", false));
+        let measuring = Snapshot { storage: Storage { parts: vec![], measuring: true }, ..Snapshot::default() };
+        assert_eq!(head_view(&measuring, None).value, MEASURING);
+        let apps = stats.storage.part(Part::Apps).unwrap();
+        let inside = head_view(&stats, Some(apps));
+        assert_eq!((inside.title.as_str(), inside.value.as_str(), inside.back), (Part::Apps.title(), "30 GB", true));
+    }
+
+    #[test]
+    fn going_in_and_out_hands_the_head_over() {
+        let mut stats = stats(vec![usage(Part::Apps, 30, 2)], false);
+        stats.listing = Some(Resource::Disk);
+        let (mut harness, mut list) = (Harness::new(), StorageList::default());
+        let top = PAGE.left_top();
+        let show = |harness: &mut Harness, list: &mut StorageList, events: Vec<egui::Event>| {
+            harness.frame(events, |ctx| {
+                list.ui(ctx, &stats, top, PAGE.width());
+                list.head.leaving(ctx.now).map(|(old, part)| (old.title.clone(), part.alpha))
+            })
+        };
+        for _ in 0..90 {
+            show(&mut harness, &mut list, Vec::new());
+        }
+        assert!(list.head.leaving(harness.now).is_none(), "nothing hands over while the list stays where it is");
+        let row = pos2(PAGE.left() + 60.0, top.y + metrics::SECTION_GAP + ROW_H + BAR_ROW_H + ROW_H * 0.5);
+        show(&mut harness, &mut list, press(row));
+        show(&mut harness, &mut list, release(row));
+        let first = show(&mut harness, &mut list, Vec::new());
+        assert_eq!(list.chosen, Some(Part::Apps), "the click went into the part");
+        assert_eq!(first.as_ref().map(|(title, _)| title.as_str()), Some("Storage"), "the old title stays to fade");
+        assert!(first.is_some_and(|(_, alpha)| alpha > 0.9), "starting out fully shown");
+        assert!(list.is_animating());
+        let middle = (0..12).fold(None, |_, _| show(&mut harness, &mut list, Vec::new()));
+        assert!(middle.is_some_and(|(_, alpha)| alpha < 0.8), "fading by the middle of the handover");
+        for _ in 0..40 {
+            show(&mut harness, &mut list, Vec::new());
+        }
+        assert!(list.head.leaving(harness.now).is_none(), "done after about half a second");
+        assert!(!list.head.is_moving(harness.now));
+        // And back out through the chevron row.
+        let back = pos2(PAGE.left() + 10.0, top.y + metrics::SECTION_GAP + ROW_H * 0.5);
+        show(&mut harness, &mut list, press(back));
+        show(&mut harness, &mut list, release(back));
+        let out = show(&mut harness, &mut list, Vec::new());
+        assert_eq!((list.chosen, out.map(|(title, _)| title)), (None, Some(Part::Apps.title().to_owned())));
     }
 
     #[test]

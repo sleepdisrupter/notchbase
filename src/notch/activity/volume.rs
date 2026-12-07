@@ -2,15 +2,15 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Rect, pos2, vec2};
+use egui::{Align2, Id, Rect, pos2, vec2};
 
 use crate::notch::geometry::Geometry;
 use crate::notch::{Mode, Notch};
 use crate::platform::Style;
 use crate::ui::canvas::Canvas;
 use crate::ui::color::{label, secondary_label, white};
-use crate::ui::glass::{self, Glass};
 use crate::ui::glyph::{self, Glyph};
+use crate::ui::spring::smoothstep;
 use crate::ui::{font, meter};
 
 use super::ActivityKind;
@@ -26,6 +26,10 @@ const WIDEST: &str = "100";
 const TRACK_H: f32 = 6.0;
 const DIGITS: f32 = 12.0;
 const MUTED_FILL: f32 = 0.35;
+const TRACK_ALPHA: f32 = 0.14;
+const FILL_ALPHA: f32 = 0.92;
+const DIM_SECS: f32 = 0.14;
+const MUTE_ID: &str = "notchbase.indicator.muted";
 const SAMPLE_VOLUME: f32 = 0.62;
 const SAMPLE_BRIGHTNESS: f32 = 0.75;
 
@@ -154,7 +158,7 @@ impl Notch {
                 glyph::paint(canvas, indicator.glyph(), glyph_at, GLYPH, label());
                 let percent_at = pos2(body.right() - INSET, lane_y);
                 let percent = percent(indicator.level());
-                canvas.text(percent_at, Align2::RIGHT_CENTER, percent, font::mono(DIGITS), secondary_label());
+                canvas.text(percent_at, Align2::RIGHT_CENTER, percent, font::figures(DIGITS), secondary_label());
                 let y = body.top() + self.notch.y + NOTCH_DROP * 0.5 - 1.0;
                 let track = Rect::from_min_max(
                     pos2(body.left() + INSET, y - TRACK_H * 0.5),
@@ -185,8 +189,8 @@ pub(in crate::notch) fn paint_indicator_row(
     let glyph_at = pos2(row.left + row.column * 0.5, row.y);
     glyph::paint(canvas, shown.glyph(), glyph_at, row.glyph, label());
     let percent = percent(shown.level());
-    canvas.text(pos2(row.right, row.y), Align2::RIGHT_CENTER, percent, font::mono(row.digits), secondary_label());
-    let widest = canvas.text_width(WIDEST, font::mono(row.digits));
+    canvas.text(pos2(row.right, row.y), Align2::RIGHT_CENTER, percent, font::figures(row.digits), secondary_label());
+    let widest = canvas.text_width(WIDEST, font::figures(row.digits));
     let (left, right) = (row.left + row.column + GAP, row.right - widest - GAP);
     let track = Rect::from_min_max(pos2(left, row.y - row.track * 0.5), pos2(right, row.y + row.track * 0.5));
     paint_bar(canvas, track, reading, shown.muted());
@@ -196,15 +200,22 @@ fn percent(level: f32) -> String {
     format!("{}", (level * 100.0).round() as u32)
 }
 
+/// The closed bar is flat: a pale track on the black notch, never glass. Its fill dims on a mute and gives way to
+/// nothing as the level reaches zero, so 0% reads as an empty bar.
 fn paint_bar(canvas: &mut Canvas, track: Rect, reading: meter::Reading, muted: bool) {
     if track.width() <= track.height() {
         return;
     }
-    glass::paint(canvas, track, track.height() * 0.5, Glass::CONTROL);
     let h = track.height();
-    let width = (track.width() * reading.level.clamp(0.0, 1.0)).max(h);
-    let alpha = if muted { 0.92 * MUTED_FILL } else { 0.92 };
-    canvas.rect(Rect::from_min_size(track.min, vec2(width, h)), h * 0.5, white(alpha));
+    canvas.rect(track, h * 0.5, white(TRACK_ALPHA));
+    let ctx = canvas.painter().ctx().clone();
+    let dim = ctx.animate_bool_with_time(Id::new(MUTE_ID), muted, DIM_SECS);
+    let width = track.width() * reading.level.clamp(0.0, 1.0);
+    let present = smoothstep(0.0, 1.0, width / h);
+    let alpha = FILL_ALPHA * present * (1.0 - dim * (1.0 - MUTED_FILL));
+    if alpha > 0.002 {
+        canvas.rect(Rect::from_min_size(track.min, vec2(width.max(h), h)), h * 0.5, white(alpha));
+    }
 }
 
 #[cfg(test)]
@@ -256,6 +267,61 @@ mod tests {
         let wing = (g.w - 185.0) * 0.5;
         assert!(INSET + GLYPH + 8.0 <= wing);
         assert!(g.h > 32.0);
+    }
+
+    const TRACK: Rect = Rect::from_min_max(pos2(10.0, 10.0), pos2(150.0, 16.0));
+
+    /// Paints the bar for one frame at `time` and gives back its shapes.
+    fn bar(ctx: &egui::Context, time: f64, level: f32, muted: bool) -> Vec<egui::Shape> {
+        let mut shapes = Vec::new();
+        let input = egui::RawInput { time: Some(time), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            let mut canvas = Canvas::new(ui.painter());
+            paint_bar(&mut canvas, TRACK, meter::Reading { level, ..meter::Reading::default() }, muted);
+            shapes = canvas.shapes;
+        });
+        output.textures_delta.clear();
+        shapes
+    }
+
+    fn fill_alpha(shapes: &[egui::Shape]) -> Option<u8> {
+        match shapes.get(1)? {
+            egui::Shape::Rect(fill) => Some(fill.fill.a()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn closed_bar_is_flat_not_glass() {
+        let ctx = egui::Context::default();
+        let shapes = bar(&ctx, 1.0, 0.5, false);
+        assert!(shapes.iter().all(|shape| matches!(shape, egui::Shape::Rect(_))), "only flat fills: {shapes:?}");
+        let egui::Shape::Rect(track) = &shapes[0] else { panic!("a track") };
+        assert_eq!(track.fill, white(TRACK_ALPHA), "a pale track on the black notch");
+    }
+
+    #[test]
+    fn zero_level_is_an_empty_bar() {
+        let ctx = egui::Context::default();
+        assert_eq!(bar(&ctx, 1.0, 0.0, false).len(), 1, "no dot is left at the end of an empty bar");
+        assert_eq!(bar(&ctx, 1.1, 0.5, false).len(), 2);
+        let tiny = fill_alpha(&bar(&ctx, 1.2, 0.01, false)).unwrap_or(0);
+        let full = fill_alpha(&bar(&ctx, 1.3, 0.5, false)).expect("a fill");
+        assert!(tiny < full, "a sliver of level is dimmer than a dot, not a full dot: {tiny} against {full}");
+    }
+
+    #[test]
+    fn mute_dims_the_fill_over_a_few_frames() {
+        let ctx = egui::Context::default();
+        let loud = fill_alpha(&bar(&ctx, 1.0, 0.5, false)).expect("a fill");
+        bar(&ctx, 1.01, 0.5, false);
+        let first = fill_alpha(&bar(&ctx, 1.02, 0.5, true)).expect("a fill");
+        let middle = fill_alpha(&bar(&ctx, 1.09, 0.5, true)).expect("a fill");
+        let end = fill_alpha(&bar(&ctx, 1.4, 0.5, true)).expect("a fill");
+        assert!(first > middle && middle > end, "it eases: {first} {middle} {end}");
+        assert!(first >= loud - 40, "the first frame hasn't already snapped to the dim fill: {first} from {loud}");
+        let dim = (f32::from(loud) * MUTED_FILL).round() as u8;
+        assert!(end.abs_diff(dim) <= 2, "and settles on the muted fill: {end} against {dim}");
     }
 
     #[test]

@@ -1,0 +1,17 @@
+{
+  "login": "octocat",
+  "copilot_plan": "individual_pro",
+  "quota_reset_date": "2026-12-31",
+  "quota_snapshots": {
+    "premium_interactions": {
+      "entitlement": 300,
+      "remaining": 210,
+      "percent_remaining": 70.0,
+      "quota_id": "premium_interactions",
+      "unlimited": false,
+      "overage_count": 0
+    },
+    "chat": {"entitlement": 0, "remaining": 0, "percent_remaining": 100, "quota_id": "chat", "unlimited": true},
+    "completions": {"entitlement": 0, "remaining": 0, "percent_remaining": 100, "quota_id": "completions", "unlimited": true}
+  }
+}

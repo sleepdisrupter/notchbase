@@ -2,6 +2,7 @@
 //! they share the space.
 
 pub mod agents;
+pub(super) mod beads;
 pub(super) mod downloading;
 pub(super) mod lock;
 pub(super) mod sides;
@@ -150,13 +151,17 @@ impl Notch {
 
     pub(super) fn step_spin(&mut self, dt: f32) {
         let leaving = self.live_leaving.as_ref().map(|leaving| &leaving.live.activity);
-        let mood = self.activities.iter().chain(leaving).find_map(|activity| match activity {
-            Activity::Agent(agent) => Some(agent.mood),
+        let agent = self.activities.iter().chain(leaving).find_map(|activity| match activity {
+            Activity::Agent(agent) => Some(agent),
             _ => None,
         });
-        if let Some(mood) = mood {
-            self.spin.follow(mood, dt);
-            self.said.follow(mood, dt);
+        match agent {
+            Some(agent) => {
+                self.spin.follow(agent.mood, dt);
+                self.said.follow(agent.mood, dt);
+                self.beads.follow(agent, dt);
+            }
+            None => self.beads.clear(),
         }
     }
 
@@ -204,7 +209,7 @@ impl Notch {
     /// opening.
     pub(super) fn live_settles(&self) -> bool {
         let settles = |activity: &Activity| match activity {
-            Activity::Agent(_) => !self.spin.is_settled() || !self.said.is_settled(),
+            Activity::Agent(_) => !self.spin.is_settled() || !self.said.is_settled() || !self.beads.is_settled(),
             Activity::Lock(opening) => *opening && self.lock_opening(),
             Activity::Video(_) | Activity::Tool(..) => false,
         };
@@ -214,7 +219,7 @@ impl Notch {
     /// Live motion that runs for as long as the activity does: an agent's mark turning, a download's light gliding.
     pub(super) fn live_runs(&self) -> bool {
         let runs = |activity: &Activity| match activity {
-            Activity::Agent(agent) => agents::moves(agent),
+            Activity::Agent(agent) => agents::moves(agent, now_ms()),
             Activity::Video(live) => video::continuous(live),
             Activity::Lock(_) | Activity::Tool(..) => false,
         };
@@ -352,7 +357,13 @@ impl Notch {
                 }
             }
             Activity::Agent(agent) => {
-                agents::paint_leading(&mut canvas, agent, pos2(leading.left(), center_y), &self.spin);
+                agents::paint_leading(
+                    &mut canvas,
+                    agent,
+                    pos2(leading.left(), center_y),
+                    (&self.spin, &self.beads),
+                    env.now_ms,
+                );
                 let right = pos2(trailing.right(), center_y);
                 match main {
                     true => agents::paint_trailing_said(&mut canvas, agent, right, env.now_ms, &mut self.said),
@@ -468,7 +479,8 @@ pub(super) fn paint_parts(
 fn ticks_from(activity: &Activity) -> Option<u64> {
     match activity {
         Activity::Tool(_, node) => timer_of(node),
-        Activity::Agent(agent) => Some(agent.since_ms),
+        // A finished agent says "Done" and has no clock to tick.
+        Activity::Agent(agent) => (agent.mood != crate::bridge::Mood::Done).then_some(agent.since_ms),
         Activity::Video(_) | Activity::Lock(_) => None,
     }
 }
@@ -511,7 +523,7 @@ pub(super) mod tests {
 
     pub(in crate::notch) fn claude() -> Activity {
         let mood = crate::bridge::Mood::Thinking;
-        Activity::Agent(AgentLive { provider: crate::assistant::Provider::Claude, mood, since_ms: now_ms(), count: 1 })
+        Activity::Agent(AgentLive::new(crate::assistant::Provider::Claude, mood, now_ms(), 1))
     }
 
     pub(in crate::notch) fn download() -> Activity {

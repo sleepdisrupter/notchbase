@@ -1,14 +1,17 @@
 //! What the Claude card shows and how failures are held off. Errors never replace numbers less than 30 minutes old,
 //! and a Retry-After or a Keychain refusal pauses automatic requests.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::schedule::Request;
 
 use super::PlanUsage;
 use super::credentials::Credentials;
 use super::desktop;
 
 const KEEP_STALE: Duration = Duration::from_secs(30 * 60);
-const LONGEST_HOLD: Duration = Duration::from_secs(3600);
+const DOCK_API_GAP: Duration = Duration::from_secs(5 * 60);
+const ACTIVITY_API_GAP: Duration = Duration::from_secs(60);
 const KEYCHAIN_DENIED: &str = "Allow Keychain access to read Claude usage";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -45,24 +48,33 @@ pub(super) struct Shared {
     pub(super) last_api: Option<Instant>,
     pub(super) cached: Option<Credentials>,
     pub(super) history: Option<desktop::Cache>,
+    pub(super) statusline_at: Option<SystemTime>,
 }
 
 impl Shared {
-    pub(super) fn begin(&mut self, manual: bool) -> bool {
-        if self.in_flight {
-            return false;
+    pub(super) fn due(&self, request: Request, now: Instant) -> Option<Instant> {
+        if request == Request::Local {
+            return Some(now);
         }
-        if manual {
-            self.hold = Hold::None;
+        self.api_due(request, now).or((self.hold == Hold::UntilAsked).then_some(now))
+    }
+
+    pub(super) fn api_due(&self, request: Request, now: Instant) -> Option<Instant> {
+        let gap = if request == Request::Local { DOCK_API_GAP } else { ACTIVITY_API_GAP };
+        let at = self.last_api.map_or(now, |last| last + gap);
+        match self.hold {
+            Hold::UntilAsked if request != Request::Manual => None,
+            Hold::Until(until) => Some(at.max(until)),
+            _ => Some(at),
         }
-        self.in_flight = true;
-        true
     }
 
     pub(super) fn note_hold(&mut self, outcome: &Outcome, now: Instant) {
         match outcome {
             Outcome::KeychainDenied => self.hold = Hold::UntilAsked,
-            Outcome::Failed { retry_after: Some(wait), .. } => self.hold = Hold::Until(now + (*wait).min(LONGEST_HOLD)),
+            Outcome::Failed { retry_after: Some(wait), .. } => {
+                self.hold = now.checked_add(*wait).map_or(Hold::UntilAsked, Hold::Until)
+            }
             _ => {}
         }
     }
@@ -71,9 +83,8 @@ impl Shared {
         self.note_hold(&outcome, now);
         let next = match outcome {
             Outcome::Unchanged => return,
-            Outcome::Ready(usage) => usage,
-            Outcome::Stale(usage) if self.shows_newer_than(&usage) => return,
-            Outcome::Stale(usage) => usage,
+            Outcome::Ready(usage) | Outcome::Stale(usage) if self.shows_newer_than(&usage) => return,
+            Outcome::Ready(usage) | Outcome::Stale(usage) => usage,
             _ if self.has_recent_numbers() => return,
             Outcome::SignedOut => PlanUsage::SignedOut,
             Outcome::Expired => PlanUsage::Expired,
@@ -141,6 +152,7 @@ mod tests {
         assert_eq!(shared.usage, recent);
         assert_eq!(shared.hold, Hold::UntilAsked);
 
+        let mut shared = Shared::default();
         shared.apply(Outcome::Ready(ready_at(SystemTime::now() - Duration::from_secs(3600))), now);
         shared.apply(Outcome::Expired, now);
         assert_eq!(shared.usage, PlanUsage::Expired, "old numbers give way to the reason");
@@ -168,19 +180,17 @@ mod tests {
     }
 
     #[test]
-    fn holds_are_capped_and_manual_clears() {
+    fn requests_share_a_gap_and_manual_respects_retry_after() {
         let now = Instant::now();
-        let mut shared = Shared::default();
-        shared.note_hold(
-            &Outcome::Failed { message: String::new(), retry_after: Some(Duration::from_secs(86_400)) },
-            now,
-        );
-        assert_eq!(shared.hold, Hold::Until(now + LONGEST_HOLD));
-        assert!(shared.begin(false));
-        assert!(!shared.begin(true), "only one refresh runs at a time");
-        assert_eq!(shared.hold, Hold::Until(now + LONGEST_HOLD));
-        shared.in_flight = false;
-        assert!(shared.begin(true));
-        assert_eq!(shared.hold, Hold::None);
+        let mut shared = Shared { last_api: Some(now), ..Shared::default() };
+        for request in [Request::Open, Request::Activity, Request::Manual] {
+            assert_eq!(shared.due(request, now), Some(now + ACTIVITY_API_GAP));
+        }
+        let retry_after = Duration::from_secs(86_400);
+        shared.note_hold(&Outcome::Failed { message: String::new(), retry_after: Some(retry_after) }, now);
+        assert_eq!(shared.due(Request::Manual, now), Some(now + retry_after));
+        shared.hold = Hold::UntilAsked;
+        assert_eq!(shared.api_due(Request::Activity, now), None);
+        assert_eq!(shared.api_due(Request::Manual, now), Some(now + ACTIVITY_API_GAP));
     }
 }

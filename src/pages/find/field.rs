@@ -6,7 +6,7 @@ use egui::{Align2, Id, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
 
 use crate::bridge::{FindRow, FindView};
 use crate::pages::PageCtx;
-use crate::ui::canvas::Canvas;
+use crate::ui::canvas::{self, Canvas};
 use crate::ui::color::{self, label, secondary_label, white};
 use crate::ui::field::bare::{Bare, bare};
 use crate::ui::field::{Edit, Focus};
@@ -26,6 +26,7 @@ const TEXT_X: f32 = 42.0;
 const TEXT_SIZE: f32 = 21.0;
 const HIT: f32 = 28.0;
 const GHOST: f32 = 0.62;
+const GHOST_MIN: f32 = 24.0;
 const DASH: &str = "  \u{2014}  ";
 const EDGE: f32 = (FIELD_H - DISC) * 0.5;
 const ITEM_GAP: f32 = 8.0;
@@ -46,6 +47,12 @@ const CLEAR_LIVE: f32 = 0.5;
 pub(super) struct Look {
     clear: Spring,
     lit: Spring,
+    /// How much of the top hit's emblem shows, so it grows in and out instead of popping.
+    hit: Spring,
+    /// How much of the spinner shows.
+    ring: Spring,
+    /// The last top hit, kept while its emblem fades out.
+    held: Option<FindRow>,
     spin: f32,
     spinning: bool,
 }
@@ -55,6 +62,9 @@ impl Default for Look {
         Self {
             clear: Spring::new(0.0, motion::HOVER, UNIT_PRECISION),
             lit: Spring::new(0.0, motion::HOVER, UNIT_PRECISION),
+            hit: Spring::new(0.0, motion::HOVER, UNIT_PRECISION),
+            ring: Spring::new(0.0, motion::HOVER, UNIT_PRECISION),
+            held: None,
             spin: 0.0,
             spinning: false,
         }
@@ -63,8 +73,46 @@ impl Default for Look {
 
 impl Look {
     pub(super) fn is_animating(&self) -> bool {
-        self.spinning || !self.clear.is_settled() || !self.lit.is_settled()
+        self.spinning
+            || !self.clear.is_settled()
+            || !self.lit.is_settled()
+            || !self.hit.is_settled()
+            || !self.ring.is_settled()
     }
+
+    #[cfg(test)]
+    pub(super) fn hit_shown(&self) -> f32 {
+        self.hit.value
+    }
+
+    #[cfg(test)]
+    pub(super) fn ring_shown(&self) -> f32 {
+        self.ring.value
+    }
+
+    #[cfg(test)]
+    pub(super) fn holds(&self, row: &FindRow) -> bool {
+        self.held.as_ref().is_some_and(|held| same_face(held, row))
+    }
+
+    /// Remembers the hit while it shows and lets go of it once its emblem has faded out.
+    fn hold(&mut self, hit: Option<&FindRow>) {
+        match hit {
+            Some(hit) if self.held.as_ref().is_none_or(|held| !same_face(held, hit)) => self.held = Some(hit.clone()),
+            Some(_) => {}
+            None if self.hit.is_settled() => self.held = None,
+            None => {}
+        }
+    }
+}
+
+fn same_face(a: &FindRow, b: &FindRow) -> bool {
+    a.key == b.key
+        && match (&a.icon, &b.icon) {
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
 }
 
 pub(super) struct Typed {
@@ -105,7 +153,14 @@ pub(super) fn paint(
     let hit = hit.filter(|_| typed);
     let response = ctx.ui.interact(rect, id(), if live { Sense::click() } else { Sense::hover() });
     let pressed = live && response.clicked() && focus.is_none();
-    for (spring, on) in [(&mut look.clear, typed && hit.is_none()), (&mut look.lit, typed)] {
+    look.spinning = view.indexing.is_some();
+    let springs = [
+        (&mut look.clear, typed && hit.is_none()),
+        (&mut look.lit, typed),
+        (&mut look.hit, hit.is_some()),
+        (&mut look.ring, look.spinning),
+    ];
+    for (spring, on) in springs {
         spring.animate_to(f32::from(u8::from(on)), motion::HOVER);
         spring.step(ctx.dt);
     }
@@ -119,10 +174,14 @@ pub(super) fn paint(
         cleared = states::disc(ctx, disc, id().with("clear"), live && clear >= CLEAR_LIVE, clear);
         right -= (DISC + ITEM_GAP) * clear;
     }
-    if let Some(hit) = hit {
+    look.hold(hit);
+    let shown = look.hit.value.clamp(0.0, 1.0);
+    if let Some(held) = look.held.as_ref().filter(|_| shown > SHOWN) {
         let center = pos2(right - HIT * 0.5, rect.center().y);
-        row::emblem(ctx, hit, icons, center, HIT / row::ICON);
-        right -= HIT + ITEM_GAP;
+        let mark = ctx.canvas.mark();
+        row::emblem(ctx, held, icons, center, HIT / row::ICON);
+        ctx.canvas.since(mark).iter_mut().for_each(|shape| canvas::fade(shape, shown));
+        right -= (HIT + ITEM_GAP) * shown;
     }
     let text_left = rect.left() + TEXT_X;
     let font = font::regular(TEXT_SIZE);
@@ -135,26 +194,32 @@ pub(super) fn paint(
             right -= width + ITEM_GAP;
         }
     }
-    look.spinning = view.indexing.is_some();
-    if look.spinning {
+    let turning = look.ring.value.clamp(0.0, 1.0);
+    if turning > SHOWN {
         look.spin = (look.spin + ctx.dt / TURN_SECONDS).fract();
+        let mark = ctx.canvas.mark();
         spinner(ctx.canvas, pos2(right - RING * 0.5, rect.center().y), look.spin);
-        right -= RING + ITEM_GAP;
+        ctx.canvas.since(mark).iter_mut().for_each(|shape| canvas::fade(shape, turning));
+        right -= (RING + ITEM_GAP) * turning;
     }
     if let Some(hit) = hit {
-        let from = text_left + ctx.canvas.text_width(draft, font.clone());
+        let from = text_left + ctx.canvas.text_width(draft, font.clone()).min((right - text_left).max(0.0));
         let said = match completes(draft, &hit.name) {
             Some(rest) => rest.to_owned(),
             None => format!("{DASH}{}", hit.name),
         };
-        let said = crate::ui::controls::truncate(ctx.canvas, &said, font.clone(), (right - from).max(0.0));
-        let dim = secondary_label().gamma_multiply(GHOST);
-        ctx.canvas.text(pos2(from, rect.center().y), Align2::LEFT_CENTER, said, font.clone(), dim);
+        let room = (right - from).max(0.0);
+        if room >= GHOST_MIN {
+            let said = crate::ui::controls::truncate(ctx.canvas, &said, font.clone(), room);
+            let dim = secondary_label().gamma_multiply(GHOST);
+            ctx.canvas.text(pos2(from, rect.center().y), Align2::LEFT_CENTER, said, font.clone(), dim);
+        }
     }
     let placeholder = if typed { "" } else { PLACEHOLDER };
     let field = Bare { id: id(), rect, text_left, text_right: right.max(text_left), placeholder, font: font.clone() };
     if focus.is_none() && typed {
-        ctx.canvas.text(pos2(text_left, rect.center().y), Align2::LEFT_CENTER, draft, font, label());
+        let said = crate::ui::controls::truncate(ctx.canvas, draft, font.clone(), (right - text_left).max(0.0));
+        ctx.canvas.text(pos2(text_left, rect.center().y), Align2::LEFT_CENTER, said, font, label());
     }
     let edits = bare(ctx.ui, ctx.canvas, &field, focus);
     Typed { edits, cleared, pressed }

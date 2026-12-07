@@ -1,14 +1,23 @@
-//! Per-app CPU and memory for the gauges that unfold into a list. Only macOS reads apps; elsewhere the list is empty.
+//! Per-app CPU and memory for the gauges that unfold into a list. macOS and Windows read apps; elsewhere the list is
+//! empty.
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as imp;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as imp;
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod other;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use other as imp;
+
+#[cfg(any(target_os = "windows", test))]
+mod rules;
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -16,8 +25,8 @@ use std::sync::Arc;
 pub(super) use imp::{Watch, quit};
 
 pub const LISTED: usize = 5;
-/// Only macOS can list apps, so elsewhere the gauges don't unfold.
-pub const LISTS_APPS: bool = cfg!(target_os = "macos");
+/// Only macOS and Windows can list apps, so elsewhere the gauges don't unfold.
+pub const LISTS_APPS: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resource {
@@ -69,7 +78,7 @@ fn heavier_first(a: &AppUsage, b: &AppUsage, by: Resource) -> Ordering {
 }
 
 /// The keys worth publishing: the five heaviest by CPU and the five by memory, each once.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn leading_keys<'a>(usage: impl Iterator<Item = (&'a str, f32, u64)> + Clone) -> Vec<&'a str> {
     let mut keys = Vec::new();
     for by in [Resource::Cpu, Resource::Memory] {

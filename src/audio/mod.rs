@@ -39,7 +39,11 @@ pub(crate) use self::keys::{pid_in_key, pid_key};
 #[cfg(target_os = "macos")]
 pub use self::macos::{Listener, master, recording_apps};
 #[cfg(target_os = "macos")]
+pub(crate) use self::macos::{PropertyAddress, has_property, read_property};
+#[cfg(target_os = "macos")]
 pub(crate) use self::macos::{file_icon, load_label, responsible_pid, running_app};
+#[cfg(target_os = "windows")]
+pub(crate) use self::windows::load_label;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DeviceKind {

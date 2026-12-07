@@ -18,6 +18,7 @@ mod picker;
 mod round;
 pub mod shortcut;
 pub mod style;
+mod swap;
 mod swipe;
 mod textures;
 mod turn;

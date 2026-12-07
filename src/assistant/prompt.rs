@@ -4,23 +4,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Provider {
-    Claude,
-    Codex,
-}
-
-impl Provider {
-    pub const ALL: [Provider; 2] = [Provider::Claude, Provider::Codex];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Provider::Claude => "Claude",
-            Provider::Codex => "ChatGPT",
-        }
-    }
-}
+use super::provider::Provider;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prompt {

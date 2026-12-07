@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
-    D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
-    ID3D11Texture2D,
+    D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_MAP_READ,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice,
+    ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED, DXGI_SAMPLE_DESC,
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
+    DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
@@ -51,8 +52,11 @@ pub(super) struct Duplicator {
 
 impl Duplicator {
     pub(super) fn open(region: &Region) -> Result<Self, String> {
-        let (adapter, output) = find_output(region)?;
-        let (device, context) = create_device(&adapter)?;
+        let (adapter, output, rotation) = find_output(region)?;
+        if rotation != DXGI_MODE_ROTATION_IDENTITY && rotation != DXGI_MODE_ROTATION_UNSPECIFIED {
+            return Err("the display is rotated".into());
+        }
+        let (device, context) = create_device(&adapter, D3D11_CREATE_DEVICE_BGRA_SUPPORT)?;
         let duplication = unsafe { output.DuplicateOutput(&device) }.map_err(|err| err.message())?;
         let size = region.size.map(|side| side as usize);
         let staging = staging(&device, region.size)?;
@@ -201,7 +205,9 @@ impl Duplicator {
     }
 }
 
-fn find_output(region: &Region) -> Result<(IDXGIAdapter1, IDXGIOutput1), String> {
+pub(in crate::record) fn find_output(
+    region: &Region,
+) -> Result<(IDXGIAdapter1, IDXGIOutput1, DXGI_MODE_ROTATION), String> {
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.map_err(|err| err.message())?;
     for a in 0u32.. {
         let Ok(adapter) = (unsafe { factory.EnumAdapters1(a) }) else { break };
@@ -211,11 +217,8 @@ fn find_output(region: &Region) -> Result<(IDXGIAdapter1, IDXGIOutput1), String>
             if !desc.AttachedToDesktop.as_bool() || !covers(desc.DesktopCoordinates, region) {
                 continue;
             }
-            if desc.Rotation != DXGI_MODE_ROTATION_IDENTITY && desc.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED {
-                return Err("the display is rotated".into());
-            }
             let output = output.cast::<IDXGIOutput1>().map_err(|err| err.message())?;
-            return Ok((adapter, output));
+            return Ok((adapter, output, desc.Rotation));
         }
     }
     Err("no display output matches the monitor".into())
@@ -227,14 +230,17 @@ fn covers(rect: RECT, region: &Region) -> bool {
         && [(rect.right - rect.left) as u32, (rect.bottom - rect.top) as u32] == display.size
 }
 
-fn create_device(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
+pub(in crate::record) fn create_device(
+    adapter: &IDXGIAdapter1,
+    flags: D3D11_CREATE_DEVICE_FLAG,
+) -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
     let (mut device, mut context) = (None, None);
     unsafe {
         D3D11CreateDevice(
             adapter,
             D3D_DRIVER_TYPE_UNKNOWN,
             HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            flags,
             None,
             D3D11_SDK_VERSION,
             Some(&mut device),

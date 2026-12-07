@@ -8,6 +8,10 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 
+use block2::{DynBlock, RcBlock};
+
+use crate::poll::Wake;
+
 use super::{Heat, Limit, Pressure, average};
 
 type CFTypeRef = *const c_void;
@@ -89,6 +93,13 @@ unsafe extern "C" {
 
 unsafe extern "C" {
     static mach_task_self_: u32;
+    fn dispatch_get_global_queue(identifier: isize, flags: usize) -> *mut c_void;
+    fn notify_register_dispatch(
+        name: *const c_char,
+        token: *mut i32,
+        queue: *mut c_void,
+        handler: *const DynBlock<dyn Fn(i32)>,
+    ) -> u32;
     fn notify_register_check(name: *const c_char, token: *mut i32) -> u32;
     fn notify_get_state(token: i32, state: *mut u64) -> u32;
     fn notify_cancel(token: i32) -> u32;
@@ -119,30 +130,56 @@ impl Drop for Cf {
 }
 
 pub(super) struct Reader {
-    smc: Option<Smc>,
-    hid: Option<Hid>,
+    temperatures: Option<(Option<Smc>, Option<Hid>)>,
     pressure: Option<i32>,
+    event_driven: bool,
 }
 
 impl Reader {
-    pub(super) fn open() -> Option<Self> {
-        let smc = Smc::open();
-        let (smc_cpu, smc_gpu) = smc.as_ref().map_or((false, false), |s| (!s.cpu.is_empty(), !s.gpu.is_empty()));
-        let hid = (!smc_cpu || !smc_gpu).then(|| Hid::open(!smc_cpu, !smc_gpu)).flatten();
+    pub(super) fn open(wake: Wake, _temperatures: bool) -> Option<Self> {
         let mut token = 0;
-        let pressure =
-            (unsafe { notify_register_check(PRESSURE_NAME.as_ptr(), &mut token) } == NOTIFY_OK).then_some(token);
-        (smc.is_some() || hid.is_some() || pressure.is_some()).then_some(Self { smc, hid, pressure })
+        let handler = RcBlock::new(move |_| wake());
+        let event_driven = unsafe {
+            notify_register_dispatch(PRESSURE_NAME.as_ptr(), &mut token, dispatch_get_global_queue(0, 0), &*handler)
+        } == NOTIFY_OK;
+        let pressure = (event_driven
+            || unsafe { notify_register_check(PRESSURE_NAME.as_ptr(), &mut token) } == NOTIFY_OK)
+            .then_some(token);
+        Some(Self { temperatures: None, pressure, event_driven })
     }
 
-    pub(super) fn read(&mut self) -> Heat {
-        let (mut cpu, mut gpu) = self.smc.as_ref().map_or((None, None), Smc::read);
-        if let Some(hid) = &self.hid {
+    pub(super) fn event_driven(&self) -> bool {
+        self.event_driven
+    }
+
+    pub(super) fn for_notice(&mut self, heat: Heat) -> Heat {
+        let (cpu, gpu) = self.temperatures();
+        Heat { cpu, gpu, ..heat }
+    }
+
+    pub(super) fn read(&mut self, temperatures: bool) -> Heat {
+        let limit = self.pressure.and_then(pressure).map_or(Limit::Unknown, Limit::Pressure);
+        if !temperatures {
+            return Heat { limit, ..Heat::default() };
+        }
+        let (cpu, gpu) = self.temperatures();
+        Heat { cpu, gpu, limit }
+    }
+
+    fn temperatures(&mut self) -> (Option<f32>, Option<f32>) {
+        let (smc, hid) = self.temperatures.get_or_insert_with(|| {
+            let smc = Smc::open();
+            let (smc_cpu, smc_gpu) = smc.as_ref().map_or((false, false), |s| (!s.cpu.is_empty(), !s.gpu.is_empty()));
+            let hid = (!smc_cpu || !smc_gpu).then(|| Hid::open(!smc_cpu, !smc_gpu)).flatten();
+            (smc, hid)
+        });
+        let (mut cpu, mut gpu) = smc.as_ref().map_or((None, None), Smc::read);
+        if let Some(hid) = hid {
             let (hid_cpu, hid_gpu) = hid.read();
             cpu = cpu.or(hid_cpu);
             gpu = gpu.or(hid_gpu);
         }
-        Heat { cpu, gpu, limit: self.pressure.and_then(pressure).map_or(Limit::Unknown, Limit::Pressure) }
+        (cpu, gpu)
     }
 }
 

@@ -4,6 +4,14 @@
 
 The Record Screen tool (`tools/screen-recorder`) is the user-facing part: its wide tile with Mic and Desktop chips and a microphone dropdown, the red tile with a running timer while recording, the live activity in the notch (a red dot and the elapsed time), and its settings. See [tools/Built-in-Tools.md](tools/Built-in-Tools.md). The area picker and recording dim are on [Screen Capture](Screen-Capture.md). The app side is `app/capture/recording.rs`.
 
+## Instant Replay
+
+In **Settings → Tools → Record Screen**, turn on **Instant Replay** to buffer the primary display for the current session. Replay starts off each time notchbase opens. Choose **30 s**, **1 min**, **2 min** or **5 min**. The default is **1 min**. Press **Ctrl+Alt+Shift+R** to save after at least two seconds of history have built up.
+
+Saved clips are silent MP4s in **Movies/Instant Replay** on Mac and **Videos/Instant Replay** on Windows. The clip appears on the Shelf and notchbase tries to copy the file to the clipboard. The first picture is a keyframe, so a full clip may be slightly longer than the requested window. Locking, sleeping, low battery, power saver and manual recording pause replay and clear its history. Replay fills from the start after resuming.
+
+Instant Replay uses ScreenCaptureKit and VideoToolbox on macOS 14.2 and later. macOS displays its Screen Recording indicator while capturing. Grant Screen Recording access in System Settings and reopen notchbase if prompted. On Windows 10 and 11, replay uses DXGI Desktop Duplication and hardware H.264. Active replay can increase display and GPU power use on either platform.
+
 ## The flow
 
 1. The tool sends `StartRecording { options }`. The SDK's `RecordingOptions` carry `microphone`, `desktop_audio`, `microphone_id`, `folder`, `max_fps` and `dim_outside`, filled from the tool's settings.
@@ -86,7 +94,7 @@ Until the stop flag is set, the loop waits for the next frame or deadline, pumps
 
 ## macOS: ScreenCaptureKit (`record/macos`)
 
-On macOS the whole pipeline is ScreenCaptureKit's `SCStream` with an `SCRecordingOutput` (the recording output API Apple added in macOS 15), which captures, encodes and writes the movie in the system's own process.
+Manual recordings require macOS 15 or later. The app checks availability before opening the area picker or requesting permission. The pipeline is ScreenCaptureKit's `SCStream` with an `SCRecordingOutput` (the recording output API Apple added in macOS 15), which captures, encodes and writes the movie in the system's own process.
 
 1. `SCShareableContent` is fetched asynchronously. If it fails, the system's error description is reported, or "Allow Screen Recording for notchbase in System Settings, then reopen it" when there is none (usually the Screen Recording permission is missing).
 2. `stream.rs` finds the `SCDisplay` with the recorded display's id ("That display is no longer connected" if it is gone) and builds an `SCContentFilter` for that display that **excludes notchbase's own windows**, so the notch, the timer and the dim never appear in the video.
@@ -101,5 +109,7 @@ On macOS the whole pipeline is ScreenCaptureKit's `SCStream` with an `SCRecordin
 Stopping calls `stopCapture`. If the finish callback does not arrive within 10 seconds, the recording is reported as "The recording didn't finish saving". The microphone permission prompt uses the bundle's `NSMicrophoneUsageDescription`; see [Platform: macOS](Platform-macOS.md).
 
 ## Tests
+
+The replay tests exercise buffer limits, IDR cuts, static-frame timing, pause and resume, and MP4 tables with synthetic samples. `src/record/check-macos-recording-symbols.sh` checks the macOS debug binary for imports of the manual recorder classes.
 
 `record/region.rs` and `record/naming.rs` have unit tests, and `app/capture/recording.rs` tests that the recording start time maps to a stable wall-clock time. On Windows the module tests cover the recording plan (including the frame rate override), NV12 conversion (solid colors, chroma averaging, identical output across worker counts, halving), PCM conversion and resampling, the frame and sample clocks, the audio mixer's summing and waiting for the slowest source, loopback downmixing, and cursor compositing. Ignored tests record the real screen and desktop audio to a temporary file and read the real screen; run them deliberately (see [Building and Testing](Building-and-Testing.md#ignored-tests)).

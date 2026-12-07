@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use global_hotkey::GlobalHotKeyEvent;
 use winit::event_loop::EventLoopProxy;
@@ -12,7 +13,7 @@ use crate::poll::{Wake, lock};
 
 #[derive(Debug)]
 pub(super) enum UserEvent {
-    HotKey(GlobalHotKeyEvent),
+    HotKey(GlobalHotKeyEvent, Instant),
     Wake,
     ScreenshotNotCopied(String),
     // Only Windows runs an app as administrator, on a thread that waits for the UAC prompt.

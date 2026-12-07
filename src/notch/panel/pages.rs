@@ -169,6 +169,15 @@ impl Pages {
         self.settings.show_assistant();
     }
 
+    pub(in crate::notch) fn show_assistant_connect(&mut self, unfolded: bool) {
+        self.settings.show_assistant();
+        if unfolded {
+            self.settings.unfold_connect();
+        }
+        // The row is at the bottom of the view, below a dozen others.
+        self.settings_scroll.insert(self.settings.view_key(), f32::MAX);
+    }
+
     pub(in crate::notch) fn show_dock_settings(&mut self) {
         self.settings.show_dock();
     }
@@ -280,7 +289,7 @@ impl Pages {
             Page::Sound => self.mixer.ui(ctx, data.mixer),
             Page::Media => self.media.ui(ctx, data.now_playing, data.mixer),
             Page::Stats => self.stats.ui(ctx, data.stats, data.assistant),
-            Page::Agents => self.agents.ui(ctx, data.agents, data.assistant),
+            Page::Agents => self.agents.ui(ctx, data.agents, data.assistants),
             Page::Settings => self.settings.ui(ctx, data),
             Page::Notifications => self.notifications.ui(ctx, data),
             Page::Find => self.find.ui(ctx, data),

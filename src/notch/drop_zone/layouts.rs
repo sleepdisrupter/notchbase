@@ -1,19 +1,22 @@
 //! The layout picker that opens while a window is dragged to the notch, and its video download cells.
 
-use egui::{Align2, Pos2, Rect, Stroke, pos2, vec2};
+use egui::{Align2, Id, Pos2, Rect, Stroke, pos2, vec2};
 
-use crate::notch::Notch;
+use crate::notch::{Notch, crossfade};
 use crate::snap::Zone;
 use crate::ui::canvas::Canvas;
 use crate::ui::color::{self, label, secondary_label};
 use crate::ui::font;
 use crate::ui::glyph::{self, Glyph};
+use crate::ui::spring::lerp;
 use crate::webvideo::Kind;
+
+use super::lit;
 
 const CELL: egui::Vec2 = vec2(38.0, 26.0);
 const CELL_GAP: f32 = 8.0;
 const CELL_TOP: f32 = 12.0;
-const CELL_GROW: f32 = 2.0;
+pub(super) const CELL_GROW: f32 = 2.0;
 /// Space between the side-by-side row and the stacked row under it.
 const ROW_GAP: f32 = 12.0;
 /// How much taller the well is for the stacked row.
@@ -96,14 +99,14 @@ impl Notch {
     fn video_cells_ui(&self, canvas: &mut Canvas, well: Rect, site: crate::webvideo::Site) {
         let tint = crate::notch::live::video::tint(site);
         for (kind, glyph) in [(Kind::Video, Glyph::Film), (Kind::Audio, Glyph::Waveform)] {
-            let aimed = self.video_aim == Some(kind);
-            let rect = self.video_cell(well, kind);
-            let rect = if aimed { rect.expand(CELL_GROW) } else { rect };
-            if aimed {
-                canvas.rect(rect, 6.0, tint.gamma_multiply(0.9));
+            let aimed = lit(canvas, ("download", kind as u8), self.video_aim == Some(kind));
+            let rect = self.video_cell(well, kind).expand(CELL_GROW * aimed);
+            if aimed > 0.001 {
+                canvas.rect(rect, 6.0, tint.gamma_multiply(0.9 * aimed));
             }
-            canvas.rect_stroke(rect, 6.0, Stroke::new(1.2, if aimed { tint } else { tint.gamma_multiply(0.75) }));
-            glyph::paint(canvas, glyph, rect.center(), VIDEO_GLYPH, if aimed { color::ink_on(tint) } else { tint });
+            let outline = tint.gamma_multiply(lerp(0.75, 1.0, aimed));
+            canvas.rect_stroke(rect, 6.0, Stroke::new(1.2, outline));
+            glyph::paint(canvas, glyph, rect.center(), VIDEO_GLYPH, color::mix(tint, color::ink_on(tint), aimed));
         }
     }
 
@@ -111,6 +114,7 @@ impl Notch {
         if self.preview.is_some() || (self.locked && on) {
             return;
         }
+        self.several_screens.set(None);
         if on {
             self.picking = true;
             self.drop_files = 0;
@@ -159,10 +163,10 @@ impl Notch {
     }
 
     pub(super) fn layouts_ui(&self, canvas: &mut Canvas, well: Rect) {
-        for (pick, rect) in grid(well) {
-            let hot = self.hot_pick == Some(pick);
+        for (index, (pick, rect)) in grid(well).enumerate() {
+            let hot = lit(canvas, ("layout", index), self.hot_pick == Some(pick));
             let usual = self.usual_pick == Some(pick);
-            paint_cell(canvas, pick, if hot { rect.expand(CELL_GROW) } else { rect }, hot, usual);
+            paint_cell(canvas, pick, rect.expand(CELL_GROW * hot), hot, usual);
             if usual {
                 canvas.circle(pos2(rect.center().x, rect.bottom() + 6.0), 1.8, color::PEARL);
             }
@@ -170,24 +174,47 @@ impl Notch {
         if let Some(site) = self.drop_video {
             self.video_cells_ui(canvas, well, site);
         }
-        let (text, tone) = match (self.hot_pick, self.usual_pick) {
-            _ if self.video_aim == Some(Kind::Video) => (VIDEO_LABEL.to_owned(), label()),
-            _ if self.video_aim == Some(Kind::Audio) => (AUDIO_LABEL.to_owned(), label()),
-            (Some(pick), _) if self.away => (format!("{} · next display", pick.label()), label()),
-            (Some(pick), _) => (pick.label().to_owned(), label()),
-            (None, Some(usual)) => (format!("Usually {}", usual.label().to_lowercase()), secondary_label()),
-            (None, None) if crate::snap::screens().len() > 1 => {
-                (format!("{PROMPT} · hold {AWAY_KEY} for the next display"), secondary_label())
+        let (text, strong) = self.caption();
+        let at = pos2(well.center().x, well.bottom() - 16.0);
+        let tone = |strong: bool| if strong { label() } else { secondary_label() };
+        let swapped =
+            crossfade::swap(canvas.painter().ctx(), Id::new("notchbase.well.caption"), &(text.clone(), strong));
+        if let Some(((old, old_strong), shown)) = swapped.leaving {
+            canvas.text(at, Align2::CENTER_CENTER, old, font::headline(), tone(old_strong).gamma_multiply(shown));
+        }
+        let shown = tone(strong).gamma_multiply(swapped.incoming);
+        canvas.text(at, Align2::CENTER_CENTER, text, font::headline(), shown);
+    }
+
+    /// The words under the layouts and whether they are the strong ones.
+    pub(super) fn caption(&self) -> (String, bool) {
+        match (self.hot_pick, self.usual_pick) {
+            _ if self.video_aim == Some(Kind::Video) => (VIDEO_LABEL.to_owned(), true),
+            _ if self.video_aim == Some(Kind::Audio) => (AUDIO_LABEL.to_owned(), true),
+            (Some(pick), _) if self.away => (format!("{} · next display", pick.label()), true),
+            (Some(pick), _) => (pick.label().to_owned(), true),
+            (None, Some(usual)) => (format!("Usually {}", usual.label().to_lowercase()), false),
+            (None, None) if self.several_screens() => {
+                (format!("{PROMPT} · hold {AWAY_KEY} for the next display"), false)
             }
-            (None, None) => (PROMPT.to_owned(), secondary_label()),
-        };
-        canvas.text(pos2(well.center().x, well.bottom() - 16.0), Align2::CENTER_CENTER, text, font::headline(), tone);
+            (None, None) => (PROMPT.to_owned(), false),
+        }
+    }
+
+    /// Whether the Mac has more than one display. Asking the system for them is not cheap, so the answer is kept
+    /// for the drag and asked again after a display change or the next drag.
+    fn several_screens(&self) -> bool {
+        self.several_screens.get().unwrap_or_else(|| {
+            let several = crate::snap::screens().len() > 1;
+            self.several_screens.set(Some(several));
+            several
+        })
     }
 }
 
-fn paint_cell(canvas: &mut Canvas, pick: Pick, rect: Rect, hot: bool, usual: bool) {
-    let outline = if hot { label() } else { color::white(if usual { 0.6 } else { 0.32 }) };
-    let fill = if hot { color::PEARL } else { color::white(0.5) };
+fn paint_cell(canvas: &mut Canvas, pick: Pick, rect: Rect, hot: f32, usual: bool) {
+    let outline = color::mix(color::white(if usual { 0.6 } else { 0.32 }), label(), hot);
+    let fill = color::mix(color::white(0.5), color::PEARL, hot);
     canvas.rect_stroke(rect, 6.0, Stroke::new(1.2, outline));
     let inner = rect.shrink(3.5);
     match pick {

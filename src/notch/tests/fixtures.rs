@@ -128,7 +128,7 @@ pub(in crate::notch) struct Rig {
     mixer: Mixer,
     stats: Snapshot,
     pub(in crate::notch) images: ImageStore,
-    tabs: Vec<Tab>,
+    pub(in crate::notch) tabs: Vec<Tab>,
     catalog: Vec<ToolInfo>,
     locations: Locations,
     agents: AgentsView,
@@ -139,6 +139,8 @@ pub(in crate::notch) struct Rig {
     pub(in crate::notch) shelf: Shelf,
     pub(in crate::notch) notice: Option<ShelfNotice>,
     pub(in crate::notch) news: bool,
+    /// AI clients in every state, for Settings › Assistant. Made up; nothing here is read from the machine.
+    pub(in crate::notch) connect: crate::bridge::ConnectView,
 }
 
 impl Rig {
@@ -178,6 +180,7 @@ impl Rig {
             shelf,
             notice: None,
             news: false,
+            connect: crate::bridge::connect_sample::mixed(),
         }
     }
 
@@ -235,6 +238,7 @@ impl Rig {
                 disk_total: disk.as_ref().map(|(_, _, total)| *total),
                 storage: disk.map(|(storage, _, _)| storage).unwrap_or_default(),
                 heat: n.previewed_heat().unwrap_or_default(),
+                sources: n.previewed_sources().unwrap_or_else(|| self.stats.sources.clone()),
                 ..self.stats.clone()
             }
         });
@@ -268,6 +272,8 @@ impl Rig {
             welcome: &self.welcome,
             typing: self.typing,
             assistant: Some(Provider::Claude),
+            assistants: &FIXTURE_AGENTS,
+            connect: &self.connect,
             questions_in_notch: true,
             progress_in_notch: true,
             volume_indicator: true,
@@ -279,6 +285,10 @@ impl Rig {
             dodge_menus: true,
             snap_windows: true,
             throttle_notices: true,
+            bluetooth_indicator: true,
+            bluetooth_battery: true,
+            open_on_hover: true,
+            music_in_notch: true,
             lock_screen: true,
             app: AppView {
                 installed: true,
@@ -293,6 +303,11 @@ impl Rig {
         }
     }
 }
+
+const FIXTURE_AGENTS: [crate::bridge::AgentSwitch; 2] = [
+    crate::bridge::AgentSwitch { provider: Provider::Claude, on: true, found: true },
+    crate::bridge::AgentSwitch { provider: Provider::Codex, on: false, found: true },
+];
 
 const FIXTURE_DOCK: crate::bridge::DockView =
     crate::bridge::DockView { found: true, running: true, ..crate::bridge::DockView::DEFAULT };

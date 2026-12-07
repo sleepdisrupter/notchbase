@@ -2,6 +2,7 @@
 
 use egui::{Color32, Rect, pos2, vec2};
 
+use crate::ui::color::SURFACE;
 use crate::ui::glass::{CLEAR, Glass};
 use crate::ui::spring::{POINT_PRECISION, Spring, SpringConfig, UNIT_PRECISION, lerp};
 
@@ -15,10 +16,10 @@ const PLUMPEST: f32 = 1.12;
 const LIFT_GROW: f32 = 0.16;
 const LIFT_WIDEN: f32 = 4.0;
 
-const RESTING: Glass =
-    Glass { tint: Color32::from_rgb(24, 24, 27), sheen: 0.06, specular: 0.7, edge: 0.9, clear: CLEAR };
+// The pill's glass is the palette's surface, and a step toward pearl while held, with no blue in either.
+const RESTING: Glass = Glass { tint: SURFACE, sheen: 0.06, specular: 0.7, edge: 0.9, clear: CLEAR };
 const LIFTED: Glass =
-    Glass { tint: Color32::from_rgb(36, 36, 40), sheen: 0.1, specular: 0.95, edge: 0.95, clear: CLEAR };
+    Glass { tint: Color32::from_rgb(37, 37, 38), sheen: 0.1, specular: 0.95, edge: 0.95, clear: CLEAR };
 
 pub(in crate::notch) struct LiquidPill {
     left: Spring,
@@ -134,6 +135,14 @@ mod tests {
         pill.hold(false);
         run(&mut pill, 2.0);
         assert!(pill.lift() < 0.01);
+    }
+
+    #[test]
+    fn pill_glass_stays_warm() {
+        for glass in [RESTING, LIFTED] {
+            let [r, g, b, _] = glass.tint.to_array();
+            assert!(b.abs_diff(r) <= 2 && b.abs_diff(g) <= 2, "{:?} leans blue", glass.tint);
+        }
     }
 
     #[test]

@@ -18,7 +18,7 @@ use notchbase_sdk::now_ms;
 use super::PageCtx;
 use super::settings::{ROW_H, SECTION_H, card, card_of, section};
 use crate::assistant::{Finished, Provider};
-use crate::bridge::{Action, AgentsView, RunRow};
+use crate::bridge::{Action, AgentSwitch, AgentsView, RunRow};
 use crate::ui::agent_mark::{self, Spin};
 use crate::ui::canvas::fade;
 use crate::ui::motion::Clock;
@@ -70,7 +70,7 @@ impl AgentsPage {
         self.unfold.pin(id);
     }
 
-    pub fn ui(&mut self, ctx: &mut PageCtx<'_>, view: &AgentsView, assistant: Option<Provider>) -> Vec<Action> {
+    pub fn ui(&mut self, ctx: &mut PageCtx<'_>, view: &AgentsView, agents: &[AgentSwitch]) -> Vec<Action> {
         self.clock.advance(ctx.dt);
         self.running = !view.running.is_empty();
         let mut top = ctx.rect.top();
@@ -83,7 +83,7 @@ impl AgentsPage {
         self.done.step(ctx.dt);
         if empty {
             let rows = card(ctx, top, 1);
-            empty::paint(ctx, rows[0], assistant);
+            empty::paint(ctx, rows[0], agents);
             return Vec::new();
         }
         let now = now_ms();
@@ -133,6 +133,7 @@ mod tests {
             project: session.into(),
             since_ms: now_ms(),
             waiting: false,
+            waiting_since_ms: None,
             doing: None,
             window: None,
         };
@@ -143,6 +144,7 @@ mod tests {
         Finished {
             id,
             provider: Provider::Claude,
+            session: "s".into(),
             project: "b".into(),
             message: "Done".into(),
             took: Duration::from_secs(90),
@@ -152,7 +154,7 @@ mod tests {
 
     fn show(harness: &mut Harness, page: &mut AgentsPage, view: &AgentsView, frames: usize) {
         for _ in 0..frames {
-            harness.frame(Vec::new(), |ctx| page.ui(ctx, view, Some(Provider::Claude)));
+            harness.frame(Vec::new(), |ctx| page.ui(ctx, view, &[]));
         }
     }
 

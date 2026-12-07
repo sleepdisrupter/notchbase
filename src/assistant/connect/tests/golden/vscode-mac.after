@@ -1,0 +1,15 @@
+// VS Code MCP servers
+{
+	"servers": {
+		"github": {
+			"type": "http",
+			"url": "https://api.githubcopilot.com/mcp/"
+		},
+		"notchbase": {
+			"type": "stdio",
+			"command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+			"args": ["mcp"]
+		}
+	},
+	"inputs": []
+}

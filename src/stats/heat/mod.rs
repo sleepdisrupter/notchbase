@@ -1,6 +1,4 @@
-//! How hot the CPU and GPU run and whether the computer is slowing itself down to cool off, kept for the last two
-//! minutes. The `notchbase-heat` thread takes a reading every 2 seconds, whether or not the page is open, so the graph
-//! already has a past when it appears. A computer with nothing to report ends the thread after its first look.
+//! Samples temperatures while Stats is visible and tracks throttling while notices are enabled.
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -18,9 +16,10 @@ mod other;
 use other as imp;
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, Weak};
-use std::thread;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::poll::{Shift, Worker};
 
 use super::{Wake, lock};
 
@@ -122,37 +121,68 @@ pub enum Throttle {
     Ended(Heat),
 }
 
-/// Throttling ends only after this many readings in a row at full speed (20 seconds), so a computer that hovers at
-/// its limit makes one start and one end rather than a notice every few seconds.
-const CALM_FOR: usize = 10;
+/// Time at full speed needed to finish a throttling spell.
+const CALM_FOR: Duration = Duration::from_secs(20);
+const WARMUP_READS: usize = 3;
 
-/// Turns readings into starts and ends of throttling.
 #[derive(Default)]
 struct Tracker {
     throttled: bool,
-    calm: usize,
+    calm_since: Option<Instant>,
 }
 
 impl Tracker {
-    fn observe(&mut self, heat: Heat) -> Option<Throttle> {
+    fn observe(&mut self, heat: Heat, now: Instant) -> Option<Throttle> {
         if heat.limit.throttled() {
-            self.calm = 0;
+            self.calm_since = None;
             return (!std::mem::replace(&mut self.throttled, true)).then_some(Throttle::Started(heat));
         }
-        if !self.throttled || !heat.limit.is_known() {
+        if !heat.limit.is_known() {
+            self.calm_since = None;
             return None;
         }
-        self.calm += 1;
-        if self.calm < CALM_FOR {
+        if !self.throttled || now.duration_since(*self.calm_since.get_or_insert(now)) < CALM_FOR {
             return None;
         }
-        (self.throttled, self.calm) = (false, 0);
+        *self = Self::default();
         Some(Throttle::Ended(heat))
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.calm_since.map(|since| since + CALM_FOR)
     }
 }
 
 #[derive(Default)]
+struct Warmup {
+    empty: usize,
+    supported: bool,
+}
+
+impl Warmup {
+    fn ready(&mut self, heat: Heat) -> bool {
+        if !heat.is_empty() {
+            self.supported = true;
+        } else if !self.supported {
+            self.empty += 1;
+        }
+        self.supported
+    }
+
+    fn exhausted(&self) -> bool {
+        self.empty >= WARMUP_READS
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Demand {
+    visible: bool,
+    notices: bool,
+}
+
+#[derive(Default)]
 struct Log {
+    demand: Demand,
     readings: VecDeque<Heat>,
     version: u64,
     /// The latest start or end nobody has taken yet.
@@ -160,27 +190,49 @@ struct Log {
 }
 
 pub(super) struct HeatLog {
-    shared: Arc<Mutex<Log>>,
+    worker: Option<Worker<Mutex<Log>>>,
     seen: u64,
 }
 
 impl HeatLog {
-    /// Starts the thread. `wake` is called only when throttling starts or ends.
     pub(super) fn spawn(wake: Wake) -> Self {
-        let shared = Arc::new(Mutex::new(Log::default()));
-        let log = Arc::downgrade(&shared);
-        let _ = thread::Builder::new().name("notchbase-heat".into()).spawn(move || run(&log, &wake));
-        Self { shared, seen: 0 }
+        let demand = Demand { visible: false, notices: crate::config::current().stats.throttle_notices };
+        let worker = Worker::start("notchbase-heat", Mutex::new(Log { demand, ..Log::default() }), move |shift| {
+            run(shift, &wake);
+        });
+        Self { worker: Some(worker), seen: 0 }
     }
 
     /// A log nobody writes to, for previews.
     pub(super) fn pinned() -> Self {
-        Self { shared: Arc::default(), seen: 0 }
+        Self { worker: None, seen: 0 }
+    }
+
+    pub(super) fn set_demand(&self, visible: bool, notices: bool) {
+        let Some(worker) = &self.worker else { return };
+        let changed = {
+            let mut log = lock(worker.state());
+            let demand = Demand { visible, notices };
+            let changed = log.demand != demand;
+            if log.demand.visible && !visible {
+                // The chart's evenly spaced samples cannot represent a break in sampling.
+                log.readings.clear();
+                log.version += 1;
+            }
+            if !notices {
+                log.change = None;
+            }
+            log.demand = demand;
+            changed
+        };
+        if changed {
+            worker.wake();
+        }
     }
 
     /// The readings, oldest first, when there are new ones since the last call.
     pub(super) fn take(&mut self) -> Option<Vec<Heat>> {
-        let log = lock(&self.shared);
+        let log = lock(self.worker.as_ref()?.state());
         if log.version == self.seen {
             return None;
         }
@@ -190,34 +242,100 @@ impl HeatLog {
 
     /// The latest start or end of throttling, once.
     pub(super) fn take_change(&mut self) -> Option<Throttle> {
-        lock(&self.shared).change.take()
+        lock(self.worker.as_ref()?.state()).change.take()
     }
 }
 
-fn run(log: &Weak<Mutex<Log>>, wake: &Wake) {
-    let Some(mut reader) = imp::Reader::open() else { return };
+fn run(shift: &Shift<Mutex<Log>>, wake: &Wake) {
+    let mut previous = Demand::default();
+    let mut reader = None;
     let mut tracker = Tracker::default();
-    loop {
-        let heat = reader.read();
-        let Some(log) = log.upgrade() else { return };
-        if heat.is_empty() && lock(&log).readings.is_empty() {
-            // Nothing to report on this computer.
-            return;
+    let mut warmup = Warmup::default();
+    let mut next_graph = Instant::now();
+    while shift.on_duty() {
+        let checkpoint = shift.checkpoint();
+        let demand = lock(shift.state()).demand;
+        let changed = demand != previous;
+        if changed {
+            warmup = Warmup::default();
+            if previous.visible != demand.visible {
+                next_graph = Instant::now();
+                if cfg!(target_os = "windows") {
+                    // Register temperature counters only when the graph needs them.
+                    reader = None;
+                }
+            }
+            previous = demand;
         }
-        let change = tracker.observe(heat);
-        {
-            let mut log = lock(&log);
-            push(&mut log, heat);
-            if change.is_some() {
+        if !demand.notices {
+            tracker = Tracker::default();
+        }
+        if !demand.visible && !demand.notices {
+            reader = None;
+            shift.wait(checkpoint, None);
+            continue;
+        }
+        if changed && reader.is_none() {
+            reader = imp::Reader::open(shift.waker(), demand.visible);
+        }
+        let Some(reader) = reader.as_mut().filter(|_| !warmup.exhausted()) else {
+            shift.wait(checkpoint, None);
+            continue;
+        };
+
+        let now = Instant::now();
+        let graph_due = demand.visible && now >= next_graph;
+        let heat = reader.read(graph_due);
+        let ready = warmup.ready(heat);
+        let change = if demand.notices { tracker.observe(heat, now) } else { None };
+        let change = change.map(|change| {
+            if graph_due {
+                return change;
+            }
+            // Keep the temperature in notices without collecting it between transitions.
+            match change {
+                Throttle::Started(heat) => Throttle::Started(reader.for_notice(heat)),
+                Throttle::Ended(heat) => Throttle::Ended(reader.for_notice(heat)),
+            }
+        });
+        if graph_due {
+            next_graph = now + HEAT_EVERY;
+        }
+        let notify = {
+            let mut log = lock(shift.state());
+            let first = graph_due && ready && log.demand.visible && log.readings.is_empty();
+            if graph_due && ready && log.demand.visible {
+                push(&mut log, heat);
+            }
+            if change.is_some() && log.demand.notices {
                 log.change = change;
             }
-        }
-        drop(log);
-        if change.is_some() {
+            first || (change.is_some() && log.demand.notices)
+        };
+        if notify {
             wake();
         }
-        thread::sleep(HEAT_EVERY);
+        let until = if warmup.exhausted() {
+            None
+        } else {
+            deadline(now, demand, reader.event_driven(), ready, next_graph, tracker.deadline())
+        };
+        shift.wait(checkpoint, until);
     }
+}
+
+fn deadline(
+    now: Instant,
+    demand: Demand,
+    event_driven: bool,
+    ready: bool,
+    next_graph: Instant,
+    calm: Option<Instant>,
+) -> Option<Instant> {
+    if !event_driven || !ready {
+        return Some(if demand.visible { next_graph } else { now + HEAT_EVERY });
+    }
+    [demand.visible.then_some(next_graph), calm].into_iter().flatten().min()
 }
 
 fn push(log: &mut Log, heat: Heat) {
@@ -243,45 +361,86 @@ mod tests {
         assert_eq!(HEAT_EVERY * HEAT_KEPT as u32, Duration::from_secs(120));
     }
 
-    #[test]
-    fn heat_log_reports_only_news() {
-        let mut heat = HeatLog::pinned();
-        assert_eq!(heat.take(), None);
-        push(&mut lock(&heat.shared), Heat { cpu: Some(50.0), ..Heat::default() });
-        assert_eq!(heat.take().map(|r| r.len()), Some(1));
-        assert_eq!(heat.take(), None);
+    fn fake_log() -> HeatLog {
+        HeatLog { worker: Some(Worker::start("notchbase-test-heat", Mutex::default(), |_| {})), seen: 0 }
     }
 
-    fn limited(limit: Limit) -> Heat {
-        Heat { cpu: Some(80.0), gpu: None, limit }
+    #[test]
+    fn heat_log_reports_only_news_and_closing_clears_the_graph() {
+        let mut heat = fake_log();
+        heat.set_demand(true, false);
+        assert_eq!(heat.take(), None);
+        push(&mut lock(heat.worker.as_ref().unwrap().state()), Heat { cpu: Some(50.0), ..Heat::default() });
+        assert_eq!(heat.take().map(|r| r.len()), Some(1));
+        assert_eq!(heat.take(), None);
+        heat.set_demand(false, false);
+        assert_eq!(heat.take(), Some(Vec::new()));
+        assert_eq!(heat.take(), None);
+        HeatLog::pinned().set_demand(true, true);
     }
 
     #[test]
     fn throttling_starts_at_once_and_ends_after_a_calm_spell() {
         let mut tracker = Tracker::default();
-        let full = limited(Limit::Pressure(Pressure::Nominal));
-        let heavy = limited(Limit::Pressure(Pressure::Heavy));
-        assert_eq!(tracker.observe(full), None, "full speed from the start says nothing");
-        assert_eq!(tracker.observe(heavy), Some(Throttle::Started(heavy)));
-        assert_eq!(tracker.observe(limited(Limit::Pressure(Pressure::Critical))), None, "still the same spell");
-        for _ in 1..CALM_FOR {
-            assert_eq!(tracker.observe(full), None);
-        }
-        assert_eq!(tracker.observe(heavy), None, "a short calm doesn't end it");
-        for _ in 1..CALM_FOR {
-            assert_eq!(tracker.observe(full), None);
-        }
-        assert_eq!(tracker.observe(limited(Limit::Unknown)), None, "an empty reading neither ends nor counts");
-        assert_eq!(tracker.observe(full), Some(Throttle::Ended(full)));
-        assert_eq!(tracker.observe(full), None);
-        assert_eq!(tracker.observe(heavy), Some(Throttle::Started(heavy)));
+        let now = Instant::now();
+        let full = Heat { limit: Limit::Pressure(Pressure::Nominal), ..Heat::default() };
+        let heavy = Heat { limit: Limit::Pressure(Pressure::Heavy), ..Heat::default() };
+        assert_eq!(tracker.observe(full, now), None);
+        assert_eq!(tracker.observe(heavy, now), Some(Throttle::Started(heavy)));
+        assert_eq!(tracker.observe(full, now), None);
+        assert_eq!(tracker.deadline(), Some(now + CALM_FOR));
+        let almost = now + CALM_FOR - Duration::from_millis(1);
+        assert_eq!(tracker.observe(heavy, almost), None, "a short calm doesn't end it");
+        assert_eq!(tracker.deadline(), None);
+        assert_eq!(tracker.observe(full, almost), None);
+        assert_eq!(tracker.observe(full, almost + CALM_FOR), Some(Throttle::Ended(full)));
+        assert_eq!(tracker.deadline(), None);
     }
 
     #[test]
-    fn changes_are_taken_once() {
-        let mut heat = HeatLog::pinned();
-        lock(&heat.shared).change = Some(Throttle::Ended(Heat::default()));
-        assert_eq!(heat.take_change(), Some(Throttle::Ended(Heat::default())));
+    fn empty_first_sample_is_retried_and_only_unsupported_counters_park() {
+        let mut warmup = Warmup::default();
+        assert!(!warmup.ready(Heat::default()));
+        assert!(!warmup.exhausted());
+        assert!(warmup.ready(Heat { limit: Limit::Speed(0.8), ..Heat::default() }));
+        for _ in 0..WARMUP_READS {
+            assert!(warmup.ready(Heat::default()));
+        }
+        assert!(!warmup.exhausted());
+
+        let mut unsupported = Warmup::default();
+        for _ in 1..WARMUP_READS {
+            assert!(!unsupported.ready(Heat::default()));
+            assert!(!unsupported.exhausted());
+        }
+        assert!(!unsupported.ready(Heat::default()));
+        assert!(unsupported.exhausted());
+    }
+
+    #[test]
+    fn native_notices_sleep_until_an_event_or_the_calm_deadline() {
+        let now = Instant::now();
+        let sample = now + HEAT_EVERY;
+        let calm = now + CALM_FOR;
+        let hidden = Demand { visible: false, notices: true };
+        let visible = Demand { visible: true, notices: true };
+        assert_eq!(deadline(now, hidden, true, true, sample, None), None);
+        assert_eq!(deadline(now, hidden, true, true, sample, Some(calm)), Some(calm));
+        assert_eq!(deadline(now, visible, true, true, sample, Some(calm)), Some(sample));
+        assert_eq!(deadline(now, hidden, false, true, sample, None), Some(sample));
+        assert_eq!(deadline(now, hidden, true, false, sample, None), Some(sample));
+    }
+
+    #[test]
+    fn changes_are_taken_once_and_cleared_when_disabled() {
+        let mut heat = fake_log();
+        heat.set_demand(false, true);
+        let end = Throttle::Ended(Heat::default());
+        lock(heat.worker.as_ref().unwrap().state()).change = Some(end);
+        assert_eq!(heat.take_change(), Some(end));
+        assert_eq!(heat.take_change(), None);
+        lock(heat.worker.as_ref().unwrap().state()).change = Some(end);
+        heat.set_demand(false, false);
         assert_eq!(heat.take_change(), None);
     }
 
@@ -307,8 +466,8 @@ mod tests {
 
     #[test]
     fn reader_answers_sanely() {
-        let Some(mut reader) = imp::Reader::open() else { return };
-        let heat = reader.read();
+        let Some(mut reader) = imp::Reader::open(std::sync::Arc::new(|| {}), true) else { return };
+        let heat = reader.read(true);
         assert!(heat.cpu.is_none_or(|c| PLAUSIBLE.contains(&c)), "cpu: {:?}", heat.cpu);
         assert!(heat.gpu.is_none_or(|c| PLAUSIBLE.contains(&c)), "gpu: {:?}", heat.gpu);
         if let Limit::Speed(speed) = heat.limit {

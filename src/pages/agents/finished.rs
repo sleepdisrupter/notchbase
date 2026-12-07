@@ -58,6 +58,7 @@ mod tests {
         Finished {
             id,
             provider: Provider::Claude,
+            session: "s".into(),
             project: "rocket".into(),
             message: "Shipped".into(),
             took: Duration::from_secs(60),

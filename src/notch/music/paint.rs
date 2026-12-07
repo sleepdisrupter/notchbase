@@ -156,7 +156,7 @@ pub(super) fn remaining_label(seconds: f64) -> String {
 fn paint_remaining(canvas: &mut Canvas, song: &NowPlaying, right_center: Pos2, now: Instant, reveal: f32) -> f32 {
     let Some(left) = song.remaining(now).filter(|_| reveal > 0.01) else { return right_center.x };
     let tint = secondary_label().gamma_multiply(reveal);
-    canvas.text(right_center, Align2::RIGHT_CENTER, remaining_label(left), font::mono(11.0), tint).left()
+    canvas.text(right_center, Align2::RIGHT_CENTER, remaining_label(left), font::figures(11.0), tint).left()
 }
 
 fn paint_island_words(canvas: &mut Canvas, song: &NowPlaying, at: &IslandWords, part: Part, now: Instant) {

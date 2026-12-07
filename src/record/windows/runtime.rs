@@ -7,13 +7,13 @@ use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerforma
 
 use super::timeline::TICKS_PER_SECOND;
 
-pub(super) struct Runtime {
+pub(in crate::record) struct Runtime {
     joined: bool,
     media: bool,
 }
 
 impl Runtime {
-    pub(super) fn start() -> Result<Self, String> {
+    pub(in crate::record) fn start() -> Result<Self, String> {
         let joined = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         // COM already set up in the other mode still works, as long as we don't uninitialize it.
         if joined != RPC_E_CHANGED_MODE {
@@ -38,7 +38,7 @@ impl Drop for Runtime {
 }
 
 /// The performance counter in 100 ns ticks, the clock WASAPI gives device positions in.
-pub(super) fn performance_ticks() -> i64 {
+pub(in crate::record) fn performance_ticks() -> i64 {
     let (mut count, mut frequency) = (0i64, 0i64);
     unsafe {
         let _ = QueryPerformanceCounter(&mut count);

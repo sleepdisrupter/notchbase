@@ -1,0 +1,16 @@
+[mcp_servers.notchbase]
+command = "/Applications/notchbase.app/Contents/MacOS/notchbase"
+args = ["mcp"]
+tool_timeout_sec = 3600
+
+[mcp_servers.notchbase.tools.notch_notify]
+approval_mode = "approve"
+
+[mcp_servers.notchbase.tools.notch_progress]
+approval_mode = "approve"
+
+[mcp_servers.notchbase.tools.notch_done]
+approval_mode = "approve"
+
+[mcp_servers.notchbase.tools.notch_ask]
+approval_mode = "approve"

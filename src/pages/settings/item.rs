@@ -3,7 +3,7 @@
 use egui::{Id, Rect};
 
 use super::app::AppRow;
-use super::assistant::AssistantRow;
+use super::assistant::{self, AssistantRow};
 use super::catalog::{self, ToolsRow};
 use super::dock::DockRow;
 use super::editing::Editing;
@@ -35,6 +35,8 @@ pub(super) enum Item {
     App(AppRow),
     Notifications,
     Permissions,
+    /// "Add notchbase to your AIs". Only the search lists it as a row; in its own view it is a section.
+    Connect,
 }
 
 /// Where a row asks to go.
@@ -42,13 +44,15 @@ pub(super) enum Item {
 pub(super) enum Went {
     Tool(String),
     Notifications,
+    /// The Assistant view, with "Add notchbase to your AIs" unfolded.
+    Connect,
 }
 
 impl Item {
     /// What the row says, or None when what it is about has gone (a tool that was removed, a hidden setting).
     pub(super) fn said(&self, data: &PanelData) -> Option<Said> {
         let said = match self {
-            Item::Notch(row) => row.said(),
+            Item::Notch(row) => row.said(data),
             Item::Find(row) => row.said(data.find),
             Item::Assistant(row) => row.said(data),
             Item::Dock(row) => row.said(data.dock),
@@ -69,6 +73,7 @@ impl Item {
                 detail: PERMISSIONS_DETAIL.to_owned(),
                 words: "accessibility screen recording privacy allow",
             },
+            Item::Connect => assistant::connect_said(),
         };
         Some(said)
     }
@@ -104,6 +109,12 @@ impl Item {
                 let row = Row { rect, title: NOTIFICATIONS, detail: &detail };
                 let id = Id::new("notchbase.settings.notifications");
                 return nav_row(ctx, &row, id, Glyph::ChevronRight, live).then_some(Went::Notifications);
+            }
+            Item::Connect => {
+                let said = assistant::connect_said();
+                let row = Row { rect, title: &said.title, detail: &said.detail };
+                let id = Id::new("notchbase.settings.connect.found");
+                return nav_row(ctx, &row, id, Glyph::ChevronRight, live).then_some(Went::Connect);
             }
             Item::Permissions => {
                 let row = Row { rect, title: PERMISSIONS, detail: PERMISSIONS_DETAIL };

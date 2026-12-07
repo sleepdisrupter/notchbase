@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "old-server": {
+      "command": "node",
+      "args": ["old.js"]
+    },
+    "notchbase": {
+      "command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+      "args": ["mcp"]
+    }
+  }
+}

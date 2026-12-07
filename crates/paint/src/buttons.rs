@@ -8,6 +8,7 @@ use crate::glass::{self, Glass};
 use crate::{controls, font};
 
 const PRESS_INSET: f32 = 1.0;
+const PRIMARY_HOVER: f32 = 0.1;
 const TEXT_ROOM: f32 = 16.0;
 const DISABLED: f32 = 0.4;
 
@@ -30,13 +31,14 @@ pub fn button(ui: &egui::Ui, canvas: &mut Canvas, button: &Button<'_>, live: boo
     let Button { rect, id, title, tone, enabled } = *button;
     let response = (live && enabled).then(|| ui.interact(rect, id, Sense::click()));
     let hover = controls::animate(ui, id.with("hover"), response.as_ref().is_some_and(Response::hovered));
-    let down = response.as_ref().is_some_and(Response::is_pointer_button_down_on);
-    let drawn = if down { rect.shrink(PRESS_INSET) } else { rect };
+    let down =
+        controls::animate(ui, id.with("down"), response.as_ref().is_some_and(Response::is_pointer_button_down_on));
+    let drawn = rect.shrink(PRESS_INSET * down);
     let radius = rect.height() * 0.5;
     let fade = if enabled { 1.0 } else { DISABLED };
     match tone {
         Tone::Primary => {
-            canvas.rect(drawn, radius, color::mix(color::ACCENT, Color32::WHITE, 0.12 * hover).gamma_multiply(fade));
+            canvas.rect(drawn, radius, primary(hover).gamma_multiply(fade));
         }
         Tone::Plain => glass::paint(canvas, drawn, radius, Glass::lerp(Glass::CONTROL, Glass::TILE_HOVER, hover)),
     }
@@ -44,6 +46,11 @@ pub fn button(ui: &egui::Ui, canvas: &mut Canvas, button: &Button<'_>, live: boo
     let tint = if tone == Tone::Primary { color::ink_on(color::ACCENT) } else { label() };
     canvas.text(rect.center(), Align2::CENTER_CENTER, text, font::headline(), tint.gamma_multiply(fade));
     response.is_some_and(|r| r.clicked())
+}
+
+/// The fill of a primary pill. Pearl has no room to get lighter, so hovering settles it a step toward ink.
+pub fn primary(hover: f32) -> Color32 {
+    color::mix(color::ACCENT, color::INK, PRIMARY_HOVER * hover)
 }
 
 pub fn width(canvas: &Canvas, title: &str, least: f32) -> f32 {
@@ -138,6 +145,27 @@ mod tests {
         assert!(matches!(primary[..], [Shape::Rect(_), Shape::Text(_)]), "{primary:?}");
         let (_, plain) = painted(Tone::Plain, true, true);
         assert!(plain.len() > 2 && matches!(plain.last(), Some(Shape::Text(_))));
+    }
+
+    #[test]
+    fn hovering_a_primary_pill_is_visible_and_stays_in_the_palette() {
+        let (rest, hovered) = (primary(0.0), primary(1.0));
+        assert_eq!(rest, color::ACCENT);
+        let step = |a: Color32, b: Color32| a.r().abs_diff(b.r()).max(a.g().abs_diff(b.g())).max(a.b().abs_diff(b.b()));
+        assert!(step(rest, hovered) >= 15, "{rest:?} against {hovered:?}");
+        for channel in 0..3 {
+            let (lo, hi) = (color::INK.to_array()[channel], color::PEARL.to_array()[channel]);
+            assert!((lo..=hi).contains(&hovered.to_array()[channel]), "stays between ink and pearl: {hovered:?}");
+        }
+        let halfway = primary(0.5);
+        assert!(halfway.r() < rest.r() && halfway.r() > hovered.r(), "the hover eases in");
+    }
+
+    #[test]
+    fn an_untouched_pill_fills_its_rect() {
+        let (_, shapes) = painted(Tone::Primary, true, true);
+        let Shape::Rect(pill) = &shapes[0] else { panic!("a pill") };
+        assert_eq!(pill.rect, Rect::from_min_size(pos2(0.0, 0.0), vec2(120.0, 30.0)), "no press inset at rest");
     }
 
     #[test]

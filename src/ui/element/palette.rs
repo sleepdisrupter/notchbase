@@ -1,12 +1,12 @@
 //! A row of color swatches with a ring that glides to the chosen one.
 
-use egui::{Color32, Id, Rect, Sense, Stroke, pos2, vec2};
+use egui::{Id, Rect, Sense, Stroke, pos2, vec2};
 use notchbase_sdk::protocol::{Color, HandlerId, UiValue};
 
 use super::Scene;
 use super::liquid;
 use super::style::ink;
-use crate::ui::controls;
+use crate::ui::{color, controls};
 
 pub const SLOT: f32 = 28.0;
 const RADIUS: f32 = 9.0;
@@ -31,7 +31,7 @@ pub(super) fn paint(
     if let Some(chosen) = selected.filter(|index| *index < colors.len()) {
         let ctx = scene.ui.ctx().clone();
         let (_, lead) = liquid::follow(&ctx, id.with("ring"), slot(chosen).center());
-        scene.canvas.ring(lead, RING, Stroke::new(RING_WIDTH, Color32::WHITE));
+        scene.canvas.ring(lead, RING, Stroke::new(RING_WIDTH, color::PEARL));
     }
     let live = scene.live && on_select.is_some();
     for (index, color) in colors.iter().enumerate() {

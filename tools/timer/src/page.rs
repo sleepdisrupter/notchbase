@@ -14,13 +14,25 @@ const DIAL_STROKE: f32 = 6.0;
 const BELL: f32 = 10.0;
 const RUNNING: Tone = Tone::Orange;
 const GO: Tone = Tone::Green;
+pub const FACE: &str = "face";
+pub const IDLE: &str = "idle";
+pub const DIAL_KEY: &str = "dial";
+pub const ACTION: &str = "action";
+pub const START: &str = "start";
+pub const PAUSE: &str = "pause";
+pub const RESUME: &str = "resume";
 
 pub fn page(length: Length, countdown: Countdown, now: u64) -> Element<Msg> {
+    // Each of the two swaps keeps one key for as long as its look stays: the dial is the same dial running or
+    // paused, so only starting, stopping and the button label cross-fade.
     let (middle, right) = match countdown {
-        Countdown::Idle => (wheels(length), start(length)),
-        Countdown::Running { start, end } => (dial(countdown, now).counting_down(start, end).into(), pause()),
-        Countdown::Paused { .. } => (dial(countdown, now).into(), resume()),
+        Countdown::Idle => ((IDLE, wheels(length)), (START, start(length))),
+        Countdown::Running { start, end } => {
+            ((DIAL_KEY, dial(countdown, now).counting_down(start, end).into()), (PAUSE, pause()))
+        }
+        Countdown::Paused { .. } => ((DIAL_KEY, dial(countdown, now).into()), (RESUME, resume())),
     };
+    let (middle, right) = (swap(FACE, middle.0, middle.1), swap(ACTION, right.0, right.1));
     let cancel = round_button("Cancel").size(BUTTON).enabled(countdown != Countdown::Idle).on_press(Msg::Cancel);
     row![cancel, spacer(), middle, spacer(), right].align(Align::Center).into()
 }

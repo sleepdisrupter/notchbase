@@ -30,6 +30,9 @@ pub struct UsageHistory {
     pub chatgpt: Week,
 }
 
+const NO_DAY: Day = Day { peak: None, hit_limit: false, weekday: ' ' };
+static NO_WEEK: Week = Week { days: [NO_DAY; DAYS] };
+
 impl Week {
     pub fn is_empty(&self) -> bool {
         self.days.iter().all(|day| day.peak.is_none())
@@ -72,10 +75,12 @@ impl UsageHistory {
         Self { claude: week, chatgpt: week }
     }
 
+    /// The week of Claude or ChatGPT. The other agents keep no history, so theirs is empty.
     pub fn week(&self, provider: Provider) -> &Week {
         match provider {
             Provider::Claude => &self.claude,
             Provider::Codex => &self.chatgpt,
+            _ => &NO_WEEK,
         }
     }
 
@@ -125,6 +130,16 @@ mod tests {
 
     fn peaks(week: &Week) -> Vec<Option<f32>> {
         week.days.iter().map(|day| day.peak).collect()
+    }
+
+    #[test]
+    fn only_claude_and_chatgpt_keep_a_week() {
+        let history = UsageHistory::both(Week::ending_today([Some(0.5); DAYS]));
+        assert!(!history.week(Provider::Claude).is_empty());
+        assert!(!history.week(Provider::Codex).is_empty());
+        for other in [Provider::Gemini, Provider::Copilot, Provider::Cursor] {
+            assert!(history.week(other).is_empty(), "{other:?} must not show Claude's week");
+        }
     }
 
     #[test]

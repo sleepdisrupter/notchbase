@@ -1,0 +1,15 @@
+// Zed settings
+{
+  "theme": "One Dark",
+  "agent": {
+    // keep asking before the terminal runs anything
+    "default_model": { "provider": "anthropic", "model": "claude-sonnet-5-5" },
+    "tool_permissions": {
+      "default": "confirm",
+      "tools": {
+        "terminal": { "default": "confirm" }
+      }
+    }
+  },
+  "context_servers": {}
+}

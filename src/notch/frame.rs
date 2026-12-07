@@ -235,6 +235,8 @@ mod tests {
                 Preview::SettingsSearch,
                 Preview::Notifications,
                 Preview::AssistantSettings,
+                Preview::AssistantConnect,
+                Preview::AssistantConnectFolded,
                 Preview::DockSettings,
                 Preview::Catalog,
                 Preview::Permission,

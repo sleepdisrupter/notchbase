@@ -76,7 +76,7 @@ fn entries(dir: &Path) -> io::Result<Vec<(String, PathBuf)>> {
         .collect())
 }
 
-fn stat(path: PathBuf) -> Option<Rollout> {
+pub(super) fn stat(path: PathBuf) -> Option<Rollout> {
     let meta = fs::metadata(&path).ok().filter(fs::Metadata::is_file)?;
     Some(Rollout { len: meta.len(), modified: meta.modified().ok()?, path })
 }

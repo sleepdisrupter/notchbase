@@ -16,7 +16,7 @@ use crate::platform;
 use crate::tools::{ToolHost, Tools, bindings};
 
 use super::App;
-use super::config::assistant_of;
+use super::config::watched;
 use super::events::UserEvent;
 
 const TOOL_PROBLEM: &str = "Couldn't save the tool setting";
@@ -25,8 +25,7 @@ const OPEN_PROBLEM: &str = "Couldn't open it";
 impl App {
     pub(super) fn adopt_tools(&mut self) {
         let tools = &self.tools;
-        let saved =
-            self.config.update(|config| remember_tools(config, tools.hosts().iter().map(|host| &host.manifest)));
+        let saved = self.config.update(|config| remember_installed_tools(config, tools));
         if let Err(err) = saved {
             eprintln!("notchbase: couldn't add the tools to config.json: {err}");
         }
@@ -35,9 +34,13 @@ impl App {
     }
 
     pub(super) fn start_tools(&mut self, event_loop: &ActiveEventLoop) {
-        let requests = self.tools.start(self.config.config(), Instant::now());
+        let requests = self.with_replay_tool_config(|tools, config| tools.start(config, Instant::now()));
         self.perform_all(event_loop, requests);
         self.refresh_tools();
+    }
+
+    pub(super) fn configure_tools(&mut self) {
+        self.with_replay_tool_config(Tools::configure);
     }
 
     pub(super) fn reload_tools(&mut self, event_loop: &ActiveEventLoop) {
@@ -103,12 +106,15 @@ impl App {
     }
 
     pub(super) fn set_tool_setting(&mut self, slot: ToolSlot, key: String, value: Value) {
+        if self.set_replay_setting(slot, &key, &value) {
+            return;
+        }
         let Some(id) = self.tools.host(slot).map(|host| host.id().to_owned()) else { return };
         let saved = self.config.update(|config| crate::tools::save_setting(config, id, key, value));
         if let Err(err) = saved {
             self.report(TOOL_PROBLEM, err);
         }
-        self.tools.configure(self.config.config());
+        self.configure_tools();
         self.redraw_notch();
     }
 
@@ -152,11 +158,36 @@ impl App {
     }
 
     fn refresh_tools(&mut self) {
-        if !self.tools.refresh(self.config.config()) {
+        if !self.with_replay_tool_config(Tools::refresh) {
             return;
         }
         self.tabs = tabs(self.config.config(), self.tools.hosts());
         self.show_activities();
+    }
+}
+
+fn builtin_recorder(tools: &Tools) -> bool {
+    tools.catalog().iter().any(|tool| tool.id == screen_recorder::ID && tool.location.is_none())
+}
+
+pub(super) fn replay_slot(tools: &Tools) -> Option<ToolSlot> {
+    if !builtin_recorder(tools) {
+        return None;
+    }
+    tools.hosts().iter().find(|host| host.id() == screen_recorder::ID).map(|host| host.slot)
+}
+
+pub(super) fn is_replay_hotkey(tools: &Tools, slot: ToolSlot, id: &str) -> bool {
+    id == screen_recorder::SAVE_REPLAY && replay_slot(tools) == Some(slot)
+}
+
+fn remember_installed_tools(config: &mut Config, tools: &Tools) {
+    remember_tools(config, tools.hosts().iter().map(|host| &host.manifest));
+    if builtin_recorder(tools)
+        && let Some(recorder) = config.tools.get_mut(screen_recorder::ID)
+    {
+        recorder.settings.remove(screen_recorder::REPLAY_ARMED);
+        recorder.settings.remove(screen_recorder::REPLAY_STATUS);
     }
 }
 
@@ -210,7 +241,7 @@ pub(super) fn tabs(config: &Config, hosts: &[ToolHost]) -> Vec<Tab> {
         true => Page::from_core_key(key).map(Tab::core),
         false => hosts.iter().find(|host| &host.manifest.id == key).and_then(tool),
     };
-    let agents = assistant_of(config).is_some();
+    let agents = !watched(config).is_empty();
     let mut tabs: Vec<Tab> = Vec::new();
     for tab in config.layout.tabs.iter().filter_map(named).chain(hosts.iter().filter_map(tool)) {
         if (agents || tab.page != Page::Agents) && !tabs.iter().any(|placed| placed.key == tab.key) {
@@ -223,6 +254,7 @@ pub(super) fn tabs(config: &Config, hosts: &[ToolHost]) -> Vec<Tab> {
 #[cfg(test)]
 mod tests {
     use notchbase_sdk::Waker;
+    use screen_recorder::{ID, REPLAY_ARMED, REPLAY_LENGTH, REPLAY_STATUS, SAVE_REPLAY};
 
     use super::*;
     use crate::config::DEFAULT_TABS;
@@ -271,6 +303,25 @@ mod tests {
         config.tools.get_mut("color-picker").unwrap().shortcuts.insert("pick".into(), None);
         remember_tools(&mut config, manifests());
         assert_eq!(config.tools["color-picker"].shortcuts["pick"], None, "a cleared shortcut stays cleared");
+    }
+
+    #[test]
+    fn replay_session_settings_are_omitted_from_saved_tools() {
+        let mut config = Config::default();
+        let recorder = config.tools.entry(ID.into()).or_default();
+        recorder.settings.insert(REPLAY_ARMED.into(), true.into());
+        recorder.settings.insert(REPLAY_STATUS.into(), "Replay armed".into());
+        recorder.settings.insert(REPLAY_LENGTH.into(), "300".into());
+        let (tools, _) = Tools::load(&config, &Waker::noop());
+
+        remember_installed_tools(&mut config, &tools);
+        let saved = serde_json::to_vec(&config).unwrap();
+        let restarted: Config = serde_json::from_slice(&saved).unwrap();
+        let recorder = &restarted.tools[ID];
+        assert!(!recorder.settings.contains_key(REPLAY_ARMED));
+        assert!(!recorder.settings.contains_key(REPLAY_STATUS));
+        assert_eq!(recorder.settings[REPLAY_LENGTH].as_str(), Some("300"));
+        assert!(recorder.shortcuts[SAVE_REPLAY].is_some());
     }
 
     #[test]

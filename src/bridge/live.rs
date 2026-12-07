@@ -43,12 +43,40 @@ pub enum VideoStage {
     Failed,
 }
 
+/// How long a bead stays jade after its agent finished, the last of it fading out.
+pub const DONE_FOR_MS: u64 = 5_000;
+pub const DONE_FADE_MS: u64 = 1_500;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentLive {
+    /// The agent whose mark shows and whose words are on the right.
     pub provider: Provider,
     pub mood: Mood,
     pub since_ms: u64,
+    /// How many are running.
     pub count: usize,
+    /// One per agent that runs or just finished: the ones that need you first, then the working, then the done.
+    pub beads: Vec<Bead>,
+}
+
+impl AgentLive {
+    pub fn new(provider: Provider, mood: Mood, since_ms: u64, count: usize) -> Self {
+        Self { provider, mood, since_ms, count, beads: Vec::new() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bead {
+    /// Tells the same agent's bead from one frame to the next.
+    pub key: String,
+    pub state: BeadState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BeadState {
+    Working,
+    Needs,
+    Done { ended_ms: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,4 +84,6 @@ pub enum Mood {
     Thinking,
     Doing(&'static str),
     Waiting,
+    /// Everything that was running has finished.
+    Done,
 }

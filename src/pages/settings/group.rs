@@ -3,7 +3,7 @@
 use egui::{Align2, pos2};
 
 use super::app;
-use super::assistant;
+use super::assistant::{self, Section};
 use super::catalog::{self, Kind};
 use super::dock;
 use super::editing::Editing;
@@ -14,6 +14,7 @@ use super::rows::{BACK_H, INSET, INTERACTIVE_FROM, ROW_H, SECTION_H, back, card,
 use super::setting::shown;
 use crate::bridge::{Action, PanelData};
 use crate::pages::PageCtx;
+use crate::ui::canvas::Canvas;
 use crate::ui::color::tertiary_label;
 use crate::ui::glyph::Glyph;
 use crate::ui::metrics::GAP;
@@ -58,6 +59,8 @@ pub(super) enum Block {
     Hint(&'static str),
     /// A card with one row saying the list is empty.
     Nothing(Kind),
+    /// "Add notchbase to your AIs": a row that unfolds into a line per AI client.
+    Connect,
 }
 
 pub(super) enum Outcome {
@@ -115,11 +118,11 @@ impl Group {
     /// The tile's second line: how things stand in it now.
     pub(super) fn summary(self, data: &PanelData) -> String {
         match self {
-            Group::Popups => popups_summary(data),
+            Group::Popups => switched_on(notch::POPUPS, data),
             Group::Notch => switched_on(notch::NOTCH, data),
             Group::Windows => on_off(data.snap_windows, "Layouts on"),
             Group::Find => find::summary(data.find),
-            Group::Assistant => assistant::summary(data.assistant, data.questions_in_notch, data.progress_in_notch),
+            Group::Assistant => assistant::summary(data.assistants, data.questions_in_notch, data.progress_in_notch),
             Group::Dock => dock::summary(data.dock),
             Group::Tools => format!("{} installed", Kind::Tools.count(data.catalog)),
             Group::Indicators => format!("{} installed", Kind::Indicators.count(data.catalog)),
@@ -138,7 +141,9 @@ impl Group {
             Group::Windows => blocks.push(items(notch::WINDOWS)),
             Group::Find => blocks.push(Block::Card(find::ROWS.iter().copied().map(Item::Find).collect())),
             Group::Assistant => {
-                blocks.push(Block::Card(assistant::ROWS.iter().copied().map(Item::Assistant).collect()));
+                // First, so it is the first thing seen and never below the dozen switches.
+                blocks.push(Block::Connect);
+                blocks.push(Block::Card(assistant::rows().into_iter().map(Item::Assistant).collect()));
             }
             Group::Dock => {
                 blocks.push(Block::Card(dock::TOP.iter().copied().map(Item::Dock).collect()));
@@ -169,6 +174,7 @@ impl Group {
             .into_iter()
             .flat_map(|block| match block {
                 Block::Card(items) => items,
+                Block::Connect => vec![Item::Connect],
                 _ => Vec::new(),
             })
             .map(|item| (item, self.title().to_owned()))
@@ -193,49 +199,32 @@ fn installed(kind: Kind, data: &PanelData) -> Block {
     if items.is_empty() { Block::Nothing(kind) } else { Block::Card(items) }
 }
 
-fn popups_summary(data: &PanelData) -> String {
-    let names: Vec<&str> = notch::POPUPS
-        .iter()
-        .filter(|row| row.on(data))
-        .map(|row| match row {
-            NotchRow::Brightness => "brightness",
-            NotchRow::Throttle => "throttling",
-            _ => "volume",
-        })
-        .collect();
-    match names.as_slice() {
-        [] => "Off".to_owned(),
-        [only] if notch::POPUPS.len() > 1 => format!("{} only", capitalized(only)),
-        [only] => format!("{} on", capitalized(only)),
-        [rest @ .., last] => capitalized(&format!("{} and {last}", rest.join(", "))),
-    }
+fn switched_on(rows: &[NotchRow], data: &PanelData) -> String {
+    counted(rows.iter().filter(|row| row.on(data)).count(), rows.len())
 }
 
-fn switched_on(rows: &[NotchRow], data: &PanelData) -> String {
-    let on = rows.iter().filter(|row| row.on(data)).count();
-    format!("{on} of {} on", rows.len())
+pub(super) fn counted(on: usize, of: usize) -> String {
+    format!("{on} of {of} on")
 }
 
 fn on_off(on: bool, said: &str) -> String {
     if on { said.to_owned() } else { "Off".to_owned() }
 }
 
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
-}
-
-pub(super) fn height(group: Group, data: &PanelData) -> f32 {
-    let blocks: f32 = group.blocks(data).iter().map(block_height).sum();
+pub(super) fn height(group: Group, data: &PanelData, connect: (&Section, &Canvas, f32)) -> f32 {
+    let connect = connect.0.height(data.connect, connect.1, connect.2);
+    let blocks: f32 = group.blocks(data).iter().map(|block| block_height(block, connect)).sum();
     BACK_H + GAP + blocks
 }
 
-fn block_height(block: &Block) -> f32 {
+/// `connect` is the height of the "Add notchbase to your AIs" row and whatever of its list shows.
+fn block_height(block: &Block, connect: f32) -> f32 {
     match block {
         Block::Section(_) => SECTION_H,
         Block::Card(items) => items.len() as f32 * ROW_H + GAP,
         Block::Hint(_) => HINT_H,
         Block::Nothing(_) => ROW_H + GAP,
+        Block::Connect => connect + GAP,
     }
 }
 
@@ -243,7 +232,7 @@ pub(super) fn ui(
     ctx: &mut PageCtx<'_>,
     group: Group,
     data: &PanelData,
-    editing: &mut Editing,
+    (editing, connect): (&mut Editing, &mut Section),
     actions: &mut Vec<Action>,
 ) -> Outcome {
     let live = ctx.alpha > INTERACTIVE_FROM;
@@ -271,8 +260,9 @@ pub(super) fn ui(
                 let rects = card(ctx, top, 1);
                 catalog::nothing(ctx, rects[0], *kind);
             }
+            Block::Connect => connect.ui(ctx, top, data.connect, actions),
         }
-        top += block_height(&block);
+        top += block_height(&block, connect.height(data.connect, ctx.canvas, ctx.rect.width()));
     }
     match (back, went) {
         (true, _) => Outcome::Back,
@@ -295,17 +285,20 @@ mod tests {
     }
 
     #[test]
-    fn words_start_capitalized() {
-        assert_eq!(capitalized("volume and brightness"), "Volume and brightness");
-        assert_eq!(capitalized(""), "");
+    fn tiles_count_what_is_on() {
+        assert_eq!(counted(3, 3), "3 of 3 on");
+        assert_eq!(counted(0, 2), "0 of 2 on");
         assert_eq!(on_off(false, "Layouts on"), "Off");
+        assert_eq!(on_off(true, "Layouts on"), "Layouts on");
     }
 
     #[test]
     fn every_block_has_height() {
         let rows = vec![Item::Notifications, Item::Permissions];
-        assert_eq!(block_height(&Block::Card(rows)), 2.0 * ROW_H + GAP);
-        assert_eq!(block_height(&Block::Section("Dock".into())), SECTION_H);
-        assert_eq!(block_height(&Block::Nothing(Kind::Tools)), ROW_H + GAP);
+        let connect = ROW_H;
+        assert_eq!(block_height(&Block::Card(rows), connect), 2.0 * ROW_H + GAP);
+        assert_eq!(block_height(&Block::Section("Dock".into()), connect), SECTION_H);
+        assert_eq!(block_height(&Block::Nothing(Kind::Tools), connect), ROW_H + GAP);
+        assert_eq!(block_height(&Block::Connect, connect), ROW_H + GAP, "folded, it is one row");
     }
 }

@@ -1,0 +1,38 @@
+{
+  "model": "sonnet",
+  "toolPermissions": [
+    // never reach the network from bash
+    { "toolName": "bash", "permission": { "type": "deny" } },
+    {
+      "toolName": "notch_notify_notchbase",
+      "permission": {
+        "type": "allow"
+      }
+    },
+    {
+      "toolName": "notch_progress_notchbase",
+      "permission": {
+        "type": "allow"
+      }
+    },
+    {
+      "toolName": "notch_done_notchbase",
+      "permission": {
+        "type": "allow"
+      }
+    },
+    {
+      "toolName": "notch_ask_notchbase",
+      "permission": {
+        "type": "allow"
+      }
+    }
+  ],
+  "mcpServers": {
+    "notchbase": {
+      "type": "stdio",
+      "command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+      "args": ["mcp"]
+    }
+  }
+}

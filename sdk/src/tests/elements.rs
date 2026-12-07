@@ -196,3 +196,76 @@ fn run_takes_anchor_and_gap() {
     let bare: Shape = serde_json::from_str(r#"{"type":"run","at":[0,0],"parts":[]}"#).unwrap();
     assert_eq!(bare, draw::run([], 0.0, 0.0).gap(0.0));
 }
+
+#[test]
+fn swap_travels_with_its_id_key_and_child() {
+    let element: Element<Msg> = swap("body", "month", button("Go").on_press(Msg::Picked(2)));
+    let mut handlers = Handlers::default();
+    let node = element.lower(&mut handlers);
+    let Node::Swap { id, key, child } = &node else { panic!("a swap lowers to a swap") };
+    assert_eq!((id.as_str(), key.as_str()), ("body", "month"));
+    let Node::Button { on_press: Some(go), .. } = **child else { panic!() };
+    assert_eq!(handlers.dispatch(go, crate::protocol::UiValue::Press), Some(Msg::Picked(2)));
+    let json = serde_json::to_value(&node).unwrap();
+    assert_eq!(json["type"], "swap");
+    assert_eq!((json["id"].as_str(), json["key"].as_str()), (Some("body"), Some("month")));
+    assert_eq!(json["child"]["type"], "button");
+    assert_eq!(serde_json::from_value::<Node>(json).unwrap(), node);
+}
+
+#[test]
+fn swap_maps_its_child_and_is_seen_through() {
+    #[derive(Clone, Debug, PartialEq)]
+    enum Parent {
+        Child(Msg),
+    }
+    let child: Element<Msg> = swap("a", "k", crate::row![button("Go").on_press(Msg::Picked(4))]);
+    let mut handlers = Handlers::default();
+    let node = child.map(Parent::Child).lower(&mut handlers);
+    let Node::Swap { child, .. } = &node else { panic!() };
+    let Node::Row { children, .. } = &**child else { panic!() };
+    let Node::Button { on_press: Some(go), .. } = children[0] else { panic!() };
+    assert_eq!(handlers.dispatch(go, crate::protocol::UiValue::Press), Some(Parent::Child(Msg::Picked(4))));
+    assert!(node.any(&|inner| matches!(inner, Node::Button { .. })), "a walk of the tree goes through a swap");
+    assert_eq!(node.children().len(), 1);
+}
+
+#[test]
+fn a_view_without_swaps_reads_as_before() {
+    // What an SDK from protocol 5 sent: no swap anywhere, a keyed row, no `id` fields.
+    let sent = r#"{"type":"column","spacing":10.0,"children":[
+        {"type":"text","text":"Today"},
+        {"type":"keyed","key":"a","child":{"type":"row","children":[{"type":"dot","color":{"r":1,"g":2,"b":3,"a":255},"size":8.0}]}},
+        {"type":"button","label":"Go"}
+    ]}"#;
+    let node: Node = serde_json::from_str(sent).unwrap();
+    assert!(!node.any(&|inner| matches!(inner, Node::Swap { .. })));
+    let Node::Column { children, .. } = &node else { panic!() };
+    assert!(matches!(children[1], Node::Keyed { .. }));
+    // And it still travels the same way back out.
+    let again: Node = serde_json::from_value(serde_json::to_value(&node).unwrap()).unwrap();
+    assert_eq!(again, node);
+}
+
+#[test]
+fn the_swap_needs_protocol_six_and_tools_say_so() {
+    use crate::protocol::{Manifest, PROTOCOL_VERSION};
+    assert_eq!(PROTOCOL_VERSION, 6, "the swap node is what protocol 6 added");
+    assert_eq!(Manifest::new("t", "T").protocol, PROTOCOL_VERSION, "so an older notchbase refuses tools built with it");
+    // A manifest from before it still loads on this one: its stamp is lower, never higher.
+    let old: Manifest = serde_json::from_str(r#"{"id":"t","name":"T","protocol":5}"#).unwrap();
+    assert!(old.protocol <= PROTOCOL_VERSION);
+}
+
+#[test]
+fn views_from_the_previous_sdk_still_read() {
+    use crate::protocol::Answer;
+    // The answer a tool built before the swap node gives to `views`: protocol 5 spelling, no swap.
+    let answer = r#"{"answer":"views","views":{"tile":null,"live":null,"page":{"type":"column","children":[
+        {"type":"text","text":"Timer"},
+        {"type":"row","children":[{"type":"round_button","label":"Start","size":56.0,"on_press":3}]}]}}}"#;
+    let Answer::Views { views } = serde_json::from_str(answer).unwrap() else { panic!("views") };
+    let page = views.page.expect("a page");
+    assert!(page.any(&|node| matches!(node, Node::RoundButton { label, .. } if label == "Start")));
+    assert!(!page.any(&|node| matches!(node, Node::Swap { .. })));
+}

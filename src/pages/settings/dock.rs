@@ -9,6 +9,7 @@ use super::search::Said;
 use crate::bridge::DockMissionControl;
 use crate::bridge::{Action, DockChange, DockSide, DockStackSort, DockStackView, DockView};
 use crate::pages::PageCtx;
+use crate::ui::list::TEXT_GAP;
 use crate::ui::segmented::segmented;
 
 /// The glass's three looks, lightest first.
@@ -135,7 +136,7 @@ impl DockRow {
             Running => PITCH,
             Asks if dock.running => USES,
             Asks => ASKS,
-            Side => "The edge of the screen it stands on",
+            Side => "The edge it stands on",
             Size => "How big the icons are at rest",
             Magnify => "Icons swell gently under the pointer",
             Glass => "How dark it is",
@@ -147,8 +148,8 @@ impl DockRow {
             #[cfg(not(windows))]
             Mission => "Stay over it, or fade away",
             Downloads => "A stack of your newest files, beside the Trash",
-            StackView => "A fan for a few files, a grid for many",
-            StackSort => "Which file sits on top of the pile",
+            StackView => "Fan for few, grid for many",
+            StackSort => "Which file is on top",
             OpenEffect => "The dock swells as an app opens",
             MinimizeEffect => "How windows go down into the dock",
             MinimizeTime => "Shorter is snappier",
@@ -200,7 +201,8 @@ impl DockRow {
                 toggled(ctx, &Row { rect, title, detail }, &toggle).then_some(DockChange::Running(!dock.running))
             }
             Asks => {
-                paint_text(ctx, &Row { rect, title, detail }, rect.right());
+                // No control on this row: its text may reach as far as the other rows' controls do.
+                paint_text(ctx, &Row { rect, title, detail }, rect.right() - INSET + TEXT_GAP);
                 None
             }
             Side => {
@@ -300,6 +302,8 @@ fn choice(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::harness::Harness;
+    use crate::pages::settings::rows::ROW_H;
 
     #[test]
     fn tile_says_whether_it_is_on() {
@@ -307,6 +311,38 @@ mod tests {
         assert_eq!(summary(&on), "On \u{b7} left \u{b7} 48 pt");
         assert_eq!(summary(&DockView { running: false, ..on.clone() }), "Off");
         assert_eq!(summary(&DockView::DEFAULT), SUMMARY_NEW);
+    }
+
+    /// The words any shape painted in a row ended with an ellipsis, so the row was cut short.
+    fn cut_words(harness: &mut Harness, row: DockRow, dock: &DockView) -> Vec<String> {
+        harness.frame(Vec::new(), |ctx| {
+            let rect = Rect::from_min_size(ctx.rect.min, egui::vec2(ctx.rect.width(), ROW_H));
+            // Painted live with the dock found, so every control is drawn as it is when it can be used.
+            row.paint(ctx, rect, dock, true);
+            ctx.canvas
+                .shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .filter(|text| text.ends_with('\u{2026}'))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn no_row_is_cut_short() {
+        let mut harness = Harness::new();
+        let mut cut = Vec::new();
+        for running in [false, true] {
+            let dock = DockView { found: true, running, ..DockView::DEFAULT };
+            let rows = TOP.iter().chain(GROUPS.iter().flat_map(|(_, rows)| rows.iter()));
+            for row in rows {
+                cut.extend(cut_words(&mut harness, *row, &dock).into_iter().map(|words| format!("{row:?}: {words}")));
+            }
+        }
+        assert!(cut.is_empty(), "{cut:#?}");
     }
 
     #[test]

@@ -3,8 +3,9 @@
 mod delegate;
 mod session;
 mod shared;
-mod stream;
+pub(in crate::record) mod stream;
 
 pub(super) use session::Session;
+pub(super) use stream::available;
 
 pub(super) const EXTENSION: &str = "mov";

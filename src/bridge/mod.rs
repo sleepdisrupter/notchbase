@@ -4,6 +4,7 @@
 mod action;
 mod agents;
 mod app;
+mod connect;
 mod dock;
 mod live;
 mod page;
@@ -14,6 +15,7 @@ pub use crate::find::view::*;
 pub use action::*;
 pub use agents::*;
 pub use app::*;
+pub use connect::*;
 pub use dock::*;
 pub use live::*;
 pub use page::*;
@@ -44,7 +46,12 @@ pub struct PanelData<'a> {
     pub find: &'a FindView,
     pub welcome: &'a WelcomeView,
     pub typing: bool,
+    /// The agent whose plan usage the Stats page shows.
     pub assistant: Option<Provider>,
+    /// Every agent notchbase can watch: whether it is on, and whether it is installed here.
+    pub assistants: &'a [AgentSwitch],
+    /// Where each AI client stands for "Add notchbase to your AIs".
+    pub connect: &'a ConnectView,
     pub questions_in_notch: bool,
     pub progress_in_notch: bool,
     pub volume_indicator: bool,
@@ -56,6 +63,14 @@ pub struct PanelData<'a> {
     pub dodge_menus: bool,
     pub snap_windows: bool,
     pub throttle_notices: bool,
+    /// `bluetooth.indicator`: the notice when a device connects or disconnects.
+    pub bluetooth_indicator: bool,
+    /// `bluetooth.battery`: the device's battery in that notice.
+    pub bluetooth_battery: bool,
+    /// `notch.open_on_hover`: the notch peeks when the pointer rests on it; off, it opens on a click.
+    pub open_on_hover: bool,
+    /// `music.in_notch`: the song shows on the closed notch.
+    pub music_in_notch: bool,
     pub lock_screen: bool,
     pub app: AppView,
     pub dock: &'a DockView,

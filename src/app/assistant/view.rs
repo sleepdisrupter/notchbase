@@ -1,5 +1,7 @@
 //! Builds the Agents page from the assistants' runs and prompts.
 
+use std::cmp::Ordering;
+
 use crate::app::App;
 use crate::assistant::{Finished, Prompt, PromptKind, Run};
 use crate::bridge::{AgentsView, RunRow};
@@ -41,11 +43,22 @@ fn agents_view(runs: Vec<Run>, finished: Vec<Finished>, prompts: &[Prompt]) -> A
             RunRow { run, prompt }
         })
         .collect();
-    running.sort_by_key(|row| std::cmp::Reverse(row.run.since_ms));
+    running.sort_by(|a, b| order(&a.run, &b.run));
     let mut recent = finished;
     recent.sort_by(|a, b| b.ended_ms.cmp(&a.ended_ms).then(b.id.cmp(&a.id)));
     recent.truncate(RECENT);
     AgentsView { running, recent }
+}
+
+/// The ones that need you first, the one who waited longest at the top, then the rest with the newest turn first.
+fn order(a: &Run, b: &Run) -> Ordering {
+    let waited = |run: &Run| run.waiting_since_ms.unwrap_or(run.since_ms);
+    match (a.waiting, b.waiting) {
+        (true, true) => waited(a).cmp(&waited(b)).then(a.since_ms.cmp(&b.since_ms)),
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => b.since_ms.cmp(&a.since_ms),
+    }
 }
 
 fn waiting_prompt(run: &Run, prompts: &[Prompt]) -> Option<(u64, String)> {
@@ -70,6 +83,7 @@ mod tests {
             project: session.into(),
             since_ms,
             waiting,
+            waiting_since_ms: waiting.then_some(since_ms),
             doing: None,
             window: None,
         }
@@ -91,6 +105,7 @@ mod tests {
         Finished {
             id,
             provider: Provider::Claude,
+            session: "s".into(),
             project: "p".into(),
             message: String::new(),
             took: Duration::from_secs(30),
@@ -118,7 +133,26 @@ mod tests {
             prompt(3, "app", bash),
         ];
         let view = agents_view(vec![run("app", 1_000, true), run("idle", 2_000, false)], Vec::new(), &prompts);
-        assert_eq!(view.running[1].prompt, Some((3, "Run this command?".into())));
-        assert_eq!(view.running[0].prompt, None);
+        assert_eq!(view.running[0].prompt, Some((3, "Run this command?".into())), "the one that needs you is first");
+        assert_eq!(view.running[1].prompt, None);
+    }
+
+    #[test]
+    fn those_waiting_longest_come_first_across_agents() {
+        let other = |session: &str, provider, since_ms: u64, waiting_since: Option<u64>| {
+            let mut run = run(session, since_ms, waiting_since.is_some());
+            run.provider = provider;
+            run.waiting_since_ms = waiting_since;
+            run
+        };
+        let runs = vec![
+            other("busy-new", Provider::Claude, 9_000, None),
+            other("codex-waits-long", Provider::Codex, 8_000, Some(3_000)),
+            other("busy-old", Provider::Codex, 1_000, None),
+            other("claude-waits-short", Provider::Claude, 2_000, Some(7_000)),
+        ];
+        let order: Vec<String> =
+            agents_view(runs, Vec::new(), &[]).running.iter().map(|row| row.run.session.clone()).collect();
+        assert_eq!(order, ["codex-waits-long", "claude-waits-short", "busy-new", "busy-old"]);
     }
 }

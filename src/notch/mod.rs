@@ -4,6 +4,7 @@
 
 mod activity;
 mod ask;
+mod crossfade;
 mod drop_zone;
 mod frame;
 mod geometry;
@@ -94,6 +95,7 @@ pub struct Notch {
     video: live::video::Reel,
     downloading: live::downloading::Downloading,
     picking: bool,
+    several_screens: std::cell::Cell<Option<bool>>,
     hot_pick: Option<Pick>,
     away: bool,
     usual_pick: Option<Pick>,
@@ -105,6 +107,7 @@ pub struct Notch {
     live_leaving: Option<live::Leaving>,
     spin: crate::ui::agent_mark::Spin,
     said: live::agents::Said,
+    beads: live::beads::Beads,
     app_activities: Vec<crate::bridge::Activity>,
     activities: Vec<crate::bridge::Activity>,
     sides: Vec<live::sides::Side>,
@@ -204,6 +207,7 @@ impl Notch {
             video: live::video::Reel::default(),
             downloading: live::downloading::Downloading::default(),
             picking: false,
+            several_screens: std::cell::Cell::new(None),
             hot_pick: None,
             away: false,
             usual_pick: None,
@@ -215,6 +219,7 @@ impl Notch {
             live_leaving: None,
             spin: crate::ui::agent_mark::Spin::default(),
             said: live::agents::Said::default(),
+            beads: live::beads::Beads::default(),
             app_activities: Vec::new(),
             activities: Vec::new(),
             sides: Vec::new(),

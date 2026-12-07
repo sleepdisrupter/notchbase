@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use super::prompt::Provider;
+use super::provider::Provider;
 
 /// A run nobody hears from this long is dropped. A long Bash call can be quiet for 10 minutes.
 const STALE_MS: u64 = 15 * 60 * 1000;
@@ -20,6 +20,8 @@ pub struct Run {
     pub project: String,
     pub since_ms: u64,
     pub waiting: bool,
+    /// When the run began waiting on you, so the one waiting longest can come first.
+    pub waiting_since_ms: Option<u64>,
     pub doing: Option<&'static str>,
     pub window: Option<u32>,
 }
@@ -28,6 +30,8 @@ pub struct Run {
 pub struct Finished {
     pub id: u64,
     pub provider: Provider,
+    /// The session that ran, so a bead can turn from working to done without a new one appearing.
+    pub session: String,
     pub project: String,
     pub message: String,
     pub took: Duration,
@@ -70,10 +74,13 @@ pub(super) struct Runs {
 pub(super) fn verb(tool: &str) -> &'static str {
     match tool {
         "Bash" | "BashOutput" | "PowerShell" | "shell" | "exec_command" | "local_shell" => "Running",
+        // Gemini CLI and Qwen Code, Factory Droid, Cursor and Kiro name the same tools their own way.
+        "run_shell_command" | "Execute" | "Shell" | "execute_bash" | "execute_pwsh" => "Running",
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "apply_patch" => "Editing",
-        "Read" | "NotebookRead" => "Reading",
+        "write_file" | "replace" | "edit" | "Create" | "ApplyPatch" | "fs_write" => "Editing",
+        "Read" | "NotebookRead" | "read_file" => "Reading",
         "Grep" | "Glob" | "LS" | "ToolSearch" => "Searching",
-        "WebFetch" | "WebSearch" => "Browsing",
+        "WebFetch" | "WebSearch" | "FetchUrl" => "Browsing",
         "Task" | "Agent" => "Delegating",
         "TodoWrite" => "Planning",
         tool if tool.starts_with("mcp__") => "Using tools",
@@ -124,6 +131,7 @@ impl Runs {
         else {
             return false;
         };
+        track.run.waiting_since_ms = None;
         std::mem::replace(&mut track.run.waiting, false)
     }
 
@@ -177,6 +185,7 @@ impl Runs {
             project: whose.project.to_owned(),
             since_ms: at,
             waiting: false,
+            waiting_since_ms: None,
             doing: None,
             window: None,
         };
@@ -190,6 +199,7 @@ impl Runs {
         }
         track.run.since_ms = at;
         track.run.waiting = false;
+        track.run.waiting_since_ms = None;
         track.run.doing = None;
         track.heard_ms = track.heard_ms.max(at);
         true
@@ -209,6 +219,8 @@ impl Runs {
         if (track.run.waiting, track.run.doing) == next {
             return false;
         }
+        // The wait starts when the run starts waiting, whatever else it hears while it does.
+        track.run.waiting_since_ms = next.0.then(|| track.run.waiting_since_ms.unwrap_or(at));
         (track.run.waiting, track.run.doing) = next;
         true
     }
@@ -221,8 +233,8 @@ impl Runs {
         if let Some(message) = finished {
             self.next_id += 1;
             let took = Duration::from_millis(at - run.since_ms);
-            let Run { provider, project, .. } = run;
-            let done = Finished { id: self.next_id, provider, project, message, took, ended_ms: at };
+            let Run { provider, session, project, .. } = run;
+            let done = Finished { id: self.next_id, provider, session, project, message, took, ended_ms: at };
             self.finished.push_back(done);
             if self.finished.len() > KEEP_FINISHED {
                 self.finished.pop_front();

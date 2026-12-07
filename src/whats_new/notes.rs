@@ -20,7 +20,7 @@ const LID_FLOOR: &str = "Asks for your password once so plugging in can't sleep 
 const TAKES_OVER: &str = "Find can replace Spotlight";
 #[cfg(not(target_os = "macos"))]
 const TAKES_OVER: &str = "Find can replace the Start menu";
-const SWITCH: &str = "Turn it on or off in General settings";
+const SWITCH: &str = "Turn it on or off in Find settings";
 const YOURS: &str = "Hidden and system files stay out of the list";
 #[cfg(target_os = "macos")]
 const PANES: &str = "Type wifi or bluetooth to open that pane";
@@ -29,7 +29,7 @@ const PANES: &str = "Type wifi or bluetooth to open that pane";
 const KEY: &str = "\u{2318}Space opens Find";
 #[cfg(not(target_os = "macos"))]
 const KEY: &str = "The Windows key opens Find";
-const SWITCH_OFF: &str = "Turn it off in General settings";
+const SWITCH_OFF: &str = "Turn it off in Find settings";
 const BAR: &str = "It completes the top hit as you type";
 #[cfg(target_os = "macos")]
 const EVERY_APP: &str = "Every app Spotlight knows is in Find too";
@@ -73,13 +73,18 @@ const UNREAD: &str = "Unread counts show on each icon";
 const LEADS: &str = "Dictation comes first while it listens";
 const MIDDLE: &str = "It takes the middle of the notch";
 
+#[cfg(target_os = "macos")]
 const MINIMIZE: &str = "Minimizing stays on the screen you're on";
+#[cfg(target_os = "macos")]
 const STILL: &str = "Your other displays stay still meanwhile";
 
 const TILES: &str = "Each tile shows how things are set now";
 const SEARCHED: &str = "Type a word and switch it right there";
 
+#[cfg(target_os = "macos")]
 const HEAT: &str = "Stats graphs CPU and GPU heat for two minutes";
+#[cfg(not(target_os = "macos"))]
+const HEAT: &str = "Stats graphs CPU heat for two minutes";
 #[cfg(target_os = "macos")]
 const COOLS: &str = "A notice when this Mac slows down to cool off";
 #[cfg(not(target_os = "macos"))]
@@ -102,6 +107,7 @@ pub(super) static NOTES: &[Release] = &[
             Change { glyph: Glyph::Search, title: "Search every setting", caption: SEARCHED },
         ],
     },
+    #[cfg(target_os = "macos")]
     Release {
         version: "0.31.1",
         picture: None,

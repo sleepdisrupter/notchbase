@@ -75,6 +75,10 @@ impl Overflow {
         }
         for shape in &mut canvas.shapes {
             let center = shape.visual_bounding_rect().center().y;
+            // A shape with nothing to show (a fully clear rect at a slide-in's first frame) has no bounds to measure.
+            if !center.is_finite() {
+                continue;
+            }
             let inside = ((center - edge).abs() / FADE_H).clamp(0.0, 1.0);
             fade(shape, lerp(1.0, smoothstep(0.0, 1.0, inside), strength));
         }
@@ -169,5 +173,16 @@ mod tests {
         assert_eq!(fill(&canvas.shapes[1]), 255, "one in the middle is untouched");
         let meshes = canvas.shapes.iter().filter(|shape| matches!(shape, Shape::Mesh(_))).count();
         assert_eq!(meshes, 1, "only the solid top edge gets a band");
+    }
+
+    #[test]
+    fn a_shape_without_bounds_is_left_alone() {
+        let painter = Painter::new(egui::Context::default(), egui::LayerId::background(), Rect::EVERYTHING);
+        let mut canvas = Canvas::new(&painter);
+        canvas.shapes.push(Shape::Noop);
+        canvas.shapes.push(Shape::rect_filled(Rect::NOTHING, 0.0, Color32::WHITE));
+        let clear = Color32::BLACK.gamma_multiply(0.08);
+        at(100.0).paint(&mut canvas, [clear, clear]);
+        assert!(matches!(canvas.shapes[0], Shape::Noop), "nothing to dim, and no NaN reaches a colour");
     }
 }

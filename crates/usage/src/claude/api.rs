@@ -13,6 +13,7 @@ const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
 const USER_AGENT: &str = "notchbase";
 const TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_RATE_HOLD: Duration = Duration::from_secs(5 * 60);
 const MAX_BODY: u64 = 256 * 1024;
 
 pub(super) fn fetch(cached: Option<Credentials>) -> (Outcome, Option<Credentials>) {
@@ -46,8 +47,14 @@ fn outcome_of(reply: &Reply, now: SystemTime) -> Outcome {
         200 => parse_usage(&reply.body, now)
             .map_or_else(|| Outcome::failed("Unexpected response from Anthropic"), Outcome::Ready),
         403 => Outcome::failed("This login can't read plan usage"),
-        429 => Outcome::Failed { message: "Rate limited, try again later".to_owned(), retry_after: reply.retry_after },
-        status @ 500.. => Outcome::failed(format!("Anthropic is unavailable (HTTP {status})")),
+        429 => Outcome::Failed {
+            message: "Rate limited, try again later".to_owned(),
+            retry_after: Some(reply.retry_after.unwrap_or(DEFAULT_RATE_HOLD)),
+        },
+        status @ 500.. => Outcome::Failed {
+            message: format!("Anthropic is unavailable (HTTP {status})"),
+            retry_after: reply.retry_after,
+        },
         status => Outcome::failed(format!("Unexpected response (HTTP {status})")),
     }
 }

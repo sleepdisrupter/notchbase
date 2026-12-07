@@ -195,6 +195,15 @@ mod tests {
     }
 
     #[test]
+    fn tools_stamped_with_older_protocols_still_load() {
+        for older in 1..PROTOCOL_VERSION {
+            let driver = WasmDriver::from_bytes(tool(ABI_VERSION, &manifest(older), "").as_bytes(), "wat")
+                .unwrap_or_else(|err| panic!("protocol {older} should still load: {err}"));
+            assert_eq!(driver.manifest().protocol, older);
+        }
+    }
+
+    #[test]
     fn it_keeps_answering_call_after_call() {
         let mut driver = loaded("");
         for _ in 0..3 {

@@ -77,7 +77,7 @@ fn wait_for_screen(event_loop: &ActiveEventLoop) {
 impl App {
     fn handle_user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::HotKey(event) => self.on_hotkey(event_loop, event),
+            UserEvent::HotKey(event, at) => self.on_hotkey(event_loop, event, at),
             UserEvent::Wake => {
                 super::events::woke();
                 self.wake(event_loop);

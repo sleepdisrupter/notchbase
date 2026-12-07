@@ -4,6 +4,8 @@
 mod agents;
 mod find;
 mod stats;
+#[cfg(test)]
+mod usage;
 mod welcome;
 mod whats_new;
 
@@ -16,8 +18,8 @@ use notchbase_sdk::protocol::{LiveNode, NoticeNode};
 
 use crate::assistant::{Offer, Provider, Question};
 use crate::bridge::{
-    Action, Activity, AgentLive, Ask, Choices, Mood, NotificationKind, NotificationView, Page, ToolSlot, VideoLive,
-    VideoStage,
+    Action, Activity, AgentLive, Ask, Bead, BeadState, Choices, Mood, NotificationKind, NotificationView, Page,
+    ToolSlot, VideoLive, VideoStage,
 };
 use crate::system::bluetooth::{Device, DeviceKind};
 
@@ -73,6 +75,9 @@ pub(super) enum Preview {
     StatsHistory,
     StatsApps,
     StatsDisk,
+    StatsUsage,
+    StatsUsageMany,
+    StatsUsageStates,
     Copied,
     Throttled,
     Unthrottled,
@@ -97,6 +102,10 @@ pub(super) enum Preview {
     SettingsSearch,
     Notifications,
     AssistantSettings,
+    /// Settings › Assistant with "Add notchbase to your AIs" unfolded.
+    AssistantConnect,
+    /// The same, folded: one row, at the end of the view.
+    AssistantConnectFolded,
     DockSettings,
     Catalog,
     Permission,
@@ -106,6 +115,9 @@ pub(super) enum Preview {
     Doing,
     Waiting,
     AgentDone,
+    Beads,
+    BeadsMany,
+    BeadsDone,
     Sides,
     MusicSides,
     Agents,
@@ -113,6 +125,7 @@ pub(super) enum Preview {
     AgentsWaiting,
     AgentsEmpty,
     AgentsMany,
+    AgentsMixed,
     ShelfConvert,
     ShelfAirDrop,
     DockIntro,
@@ -147,12 +160,21 @@ impl Preview {
     pub(super) fn page(self) -> Option<Page> {
         Some(match self {
             Self::Sound => Page::Sound,
-            Self::Stats | Self::StatsHistory | Self::StatsApps | Self::StatsDisk => Page::Stats,
+            Self::Stats
+            | Self::StatsHistory
+            | Self::StatsApps
+            | Self::StatsDisk
+            | Self::StatsUsage
+            | Self::StatsUsageMany
+            | Self::StatsUsageStates => Page::Stats,
             Self::Shelf | Self::ShelfConvert | Self::ShelfAirDrop => Page::Shelf,
             Self::Media | Self::MediaQuiet | Self::MediaMixer => Page::Media,
-            Self::Agents | Self::AgentsExpanded | Self::AgentsWaiting | Self::AgentsEmpty | Self::AgentsMany => {
-                Page::Agents
-            }
+            Self::Agents
+            | Self::AgentsExpanded
+            | Self::AgentsWaiting
+            | Self::AgentsEmpty
+            | Self::AgentsMany
+            | Self::AgentsMixed => Page::Agents,
             other => return find::page(other).or_else(|| whats_new::page(other)).or_else(|| welcome::page(other)),
         })
     }
@@ -172,6 +194,9 @@ impl Preview {
             "stats-history" | "usage-history" => Self::StatsHistory,
             "stats-apps" | "apps" => Self::StatsApps,
             "stats-disk" | "storage" => Self::StatsDisk,
+            "stats-usage" | "usage" => Self::StatsUsage,
+            "stats-usage-many" | "usage-many" => Self::StatsUsageMany,
+            "stats-usage-states" | "usage-states" => Self::StatsUsageStates,
             "copied" => Self::Copied,
             "throttled" => Self::Throttled,
             "unthrottled" => Self::Unthrottled,
@@ -205,6 +230,8 @@ impl Preview {
             "settings-search" | "search-settings" => Self::SettingsSearch,
             "notifications" | "update" => Self::Notifications,
             "assistant-settings" | "assistant" => Self::AssistantSettings,
+            "assistant-connect" | "connect" => Self::AssistantConnect,
+            "assistant-connect-folded" | "connect-folded" => Self::AssistantConnectFolded,
             "dock-settings" | "dock" => Self::DockSettings,
             "catalog" | "installed-tools" => Self::Catalog,
             "permission" => Self::Permission,
@@ -214,6 +241,9 @@ impl Preview {
             "doing" | "agent-doing" => Self::Doing,
             "needs-you" | "agent-waiting" => Self::Waiting,
             "agent-done" | "done" => Self::AgentDone,
+            "beads" => Self::Beads,
+            "beads-many" | "beads-overflow" => Self::BeadsMany,
+            "beads-done" => Self::BeadsDone,
             "sides" | "activities" => Self::Sides,
             "music-sides" => Self::MusicSides,
             "agents" => Self::Agents,
@@ -221,6 +251,7 @@ impl Preview {
             "agents-waiting" => Self::AgentsWaiting,
             "agents-empty" => Self::AgentsEmpty,
             "agents-many" | "agents-overflow" => Self::AgentsMany,
+            "agents-mixed" | "agents-all" => Self::AgentsMixed,
             "shelf-convert" | "convert" => Self::ShelfConvert,
             "shelf-airdrop" | "airdrop" => Self::ShelfAirDrop,
             "dock-intro" | "dock-notice" => Self::DockIntro,
@@ -261,12 +292,16 @@ impl Notch {
             | Preview::StatsHistory
             | Preview::StatsApps
             | Preview::StatsDisk
+            | Preview::StatsUsage
+            | Preview::StatsUsageMany
+            | Preview::StatsUsageStates
             | Preview::Shelf
             | Preview::MediaQuiet
             | Preview::Agents
             | Preview::AgentsWaiting
             | Preview::AgentsEmpty
-            | Preview::AgentsMany => self.pin_page(preview.page().unwrap_or(Page::Tools)),
+            | Preview::AgentsMany
+            | Preview::AgentsMixed => self.pin_page(preview.page().unwrap_or(Page::Tools)),
             Preview::Copied => self.pin_notice(sample_copied()),
             Preview::Throttled => self.pin_notice(sample_throttle(true)),
             Preview::Unthrottled => self.pin_notice(sample_throttle(false)),
@@ -364,6 +399,14 @@ impl Notch {
                 self.pin_page(Page::Settings);
                 self.pages.show_assistant_settings();
             }
+            Preview::AssistantConnect => {
+                self.pin_page(Page::Settings);
+                self.pages.show_assistant_connect(true);
+            }
+            Preview::AssistantConnectFolded => {
+                self.pin_page(Page::Settings);
+                self.pages.show_assistant_connect(false);
+            }
             Preview::DockSettings => {
                 self.pin_page(Page::Settings);
                 self.pages.show_dock_settings();
@@ -391,6 +434,9 @@ impl Notch {
                 };
                 self.set_activities(vec![sample_agent(mood)]);
             }
+            Preview::Beads | Preview::BeadsMany | Preview::BeadsDone => {
+                self.set_activities(vec![sample_beads(preview)]);
+            }
             Preview::Sides => {
                 let sides = vec![sample_agent(Mood::Doing("Editing")), sample_recording(), sample_timer()];
                 self.set_activities(sides);
@@ -413,6 +459,7 @@ impl Notch {
                 let finished = crate::assistant::Finished {
                     id: 1,
                     provider: Provider::Claude,
+                    session: "s".into(),
                     project: SAMPLE_PROJECT.into(),
                     message: String::new(),
                     took: Duration::from_millis(SAMPLE_RUN_MS),
@@ -535,7 +582,31 @@ fn sample_timer() -> Activity {
 
 fn sample_agent(mood: Mood) -> Activity {
     let since_ms = now_ms().saturating_sub(SAMPLE_RUN_MS);
-    Activity::Agent(AgentLive { provider: Provider::Claude, mood, since_ms, count: 1 })
+    Activity::Agent(AgentLive::new(Provider::Claude, mood, since_ms, 1))
+}
+
+/// Several agents at once, as the closed notch shows them: one that needs you, some working, one just done.
+fn sample_beads(preview: Preview) -> Activity {
+    let bead = |key: &str, state| Bead { key: key.to_owned(), state };
+    let ended_ms = now_ms();
+    let (mood, mut beads) = match preview {
+        Preview::BeadsDone => (Mood::Done, vec![bead("claude:a", BeadState::Done { ended_ms })]),
+        _ => (
+            Mood::Waiting,
+            vec![
+                bead("claude:a", BeadState::Needs),
+                bead("codex:b", BeadState::Working),
+                bead("gemini:c", BeadState::Working),
+                bead("cursor:d", BeadState::Done { ended_ms }),
+            ],
+        ),
+    };
+    if preview == Preview::BeadsMany {
+        beads.extend((0..3).map(|n| bead(&format!("claude:{n}"), BeadState::Working)));
+    }
+    let since_ms = now_ms().saturating_sub(SAMPLE_RUN_MS);
+    let count = beads.iter().filter(|bead| !matches!(bead.state, BeadState::Done { .. })).count();
+    Activity::Agent(AgentLive { beads, ..AgentLive::new(Provider::Claude, mood, since_ms, count) })
 }
 
 fn sample_ask(choices: Choices) -> Ask {

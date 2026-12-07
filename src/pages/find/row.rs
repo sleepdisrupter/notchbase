@@ -152,19 +152,24 @@ fn trailing(ctx: &mut PageCtx<'_>, at: Pos2, id: Id, face: &Face<'_>, trail: f32
     let reveal = shelf.translate(egui::vec2(-(BUTTON + BUTTON_GAP), 0.0));
     let admin = reveal.translate(egui::vec2(-(BUTTON + BUTTON_GAP), 0.0));
     let mark = ctx.canvas.mark();
-    let ran = runs_as_admin(face.row) && button(ctx, admin, id.with("admin"), Glyph::Shield, live);
-    let revealed = button(ctx, reveal, id.with("reveal"), Glyph::Folder, live);
-    let tray = if face.shelved { Glyph::Checkmark } else { Glyph::Tray };
-    let shelved = button(ctx, shelf, id.with("shelve"), tray, live && !face.shelved);
+    let ran = runs_as_admin(face.row) && button(ctx, admin, id.with("admin"), &[(Glyph::Shield, 1.0, None)], live);
+    let revealed = button(ctx, reveal, id.with("reveal"), &[(Glyph::Folder, 1.0, None)], live);
+    let kept = controls::animate(ctx.ui, id.with("shelved"), face.shelved);
+    let tray = [(Glyph::Tray, 1.0 - kept, None), (Glyph::Checkmark, kept, Some(color::GREEN))];
+    let shelved = button(ctx, shelf, id.with("shelve"), &tray, live && !face.shelved);
     ctx.canvas.since(mark).iter_mut().for_each(|shape| fade(shape, trail));
     ran.then_some(Hit::AsAdmin).or(revealed.then_some(Hit::Reveal)).or(shelved.then_some(Hit::Shelve))
 }
 
-fn button(ctx: &mut PageCtx<'_>, rect: Rect, id: Id, glyph: Glyph, live: bool) -> bool {
+/// A round button. Each glyph shows at its own strength with its own color, so one can fade into another.
+fn button(ctx: &mut PageCtx<'_>, rect: Rect, id: Id, glyphs: &[(Glyph, f32, Option<Color32>)], live: bool) -> bool {
     let response = ctx.ui.interact(rect, id, if live { Sense::click() } else { Sense::hover() });
     let hover = controls::animate(ctx.ui, id.with("hover"), live && response.hovered());
     glass::paint(ctx.canvas, rect, rect.height() * 0.5, Glass::lerp(Glass::CONTROL, Glass::TILE_HOVER, hover));
-    glyph::paint(ctx.canvas, glyph, rect.center(), BUTTON_GLYPH, color::mix(label(), color::PEARL, hover));
+    for (glyph, shown, tint) in glyphs.iter().filter(|(_, shown, _)| *shown > 0.01) {
+        let tint = tint.unwrap_or_else(|| color::mix(label(), color::PEARL, hover));
+        glyph::paint(ctx.canvas, *glyph, rect.center(), BUTTON_GLYPH, tint.gamma_multiply(*shown));
+    }
     live && response.clicked()
 }
 

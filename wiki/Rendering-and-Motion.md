@@ -128,7 +128,7 @@ The app renders with the system UI fonts, loaded straight from disk at startup:
 | Semibold | SF Pro at weight 590, then Helvetica | Segoe UI Semibold (`seguisb.ttf`) |
 | Monospace | SF Mono (`SFNSMono.ttf`, weight 560), then Menlo | Cascadia Mono (weight 600), then Consolas Bold, then Consolas |
 
-`font::system::system_fonts` (`crates/paint/src/font/system.rs`) lists candidate files per role; the first that loads wins, and variable fonts are instantiated at the given weight. egui's bundled fonts stay behind them as fallbacks for missing glyphs. `ui::font` (`font/mod.rs`) installs them (`font::install`) and defines the text styles used everywhere: `headline` (semibold 13), `body` (13), `callout` (12), `subheadline` (11), `section` (semibold 11), `caption` (10) and `value` (monospace 12).
+`font::system::system_fonts` (`crates/paint/src/font/system.rs`) lists candidate files per role; the first that loads wins, and variable fonts are instantiated at the given weight. egui's bundled fonts stay behind them as fallbacks for missing glyphs. `ui::font` (`font/mod.rs`) installs them (`font::install`) and defines the text styles used everywhere: `headline` (semibold 13), `body` (13), `callout` (12), `subheadline` (11), `section` (semibold 11), `caption` (10) and `value` (`figures` 12). `figures(size)` is a proportional face whose digits all take the width of the widest one (`Canvas` sets text in it digit by digit, still as one galley), so a clock or a percentage ticking over doesn't shift the words beside it; every number that changes on screen uses it. `mono` is only for code and commands.
 
 ## Glyphs
 
@@ -166,7 +166,7 @@ Tools describe their tiles, pages, notices and live activities as trees of SDK `
 | --- | --- |
 | `mod.rs` | `Env` (style, image store, shortcut views, the shortcut prompt, the time), `Scene` (everything needed to paint one surface), `SurfaceState` (a surface's dropdown and text focus) |
 | `measure.rs` | `Measure`: the natural size of any node for a given width, row width distribution, and which nodes fill or flex |
-| `layout.rs` | painting containers: `Row`, `Column`, `Frame`, `Card` (a glass card with padding), `List` (glass with divided rows at least 44 points tall), `Adaptive` (one tree for the Notch style, another for the Island), `Keyed` (a stable identity), `Spacer` |
+| `layout.rs` | painting containers: `Row`, `Column`, `Frame`, `Card` (a glass card with padding), `List` (glass with divided rows at least 44 points tall), `Adaptive` (one tree for the Notch style, another for the Island), `Keyed` (a stable identity), `Swap` (cross-fades to a new child when its key changes and glides to the new size, see `swap.rs`), `Spacer` |
 | `leaves.rs` | text, icons, dividers, keycaps, progress bars, rings, swatches, dots, badges, images, and live **timers** that count up or down from a wall-clock time |
 | `controls.rs` | buttons, toggles, checkboxes, chips, dropdowns, segmented controls and sliders |
 | `drawer.rs` | the dropdown list: it opens **below the block** that holds the dropdown (the tile row, or the page block), pushes the rest of the surface down while it animates open, shows at most four 28 point rows at a time with wheel scrolling, and closes when you pick an option or click elsewhere |

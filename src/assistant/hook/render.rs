@@ -1,61 +1,46 @@
-//! Prints the PermissionRequest decision the assistant expects. A release prints nothing, so it asks on its own.
+//! What a hook prints back. Each agent builds a `Render` for its own reply format, and a release prints nothing, so the
+//! agent asks on its own.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::assistant::wire::Answer;
 
-const DENIED: &str = "The user denied this request from notchbase.";
-const JOINED: &str = ", ";
+pub(super) const DENIED: &str = "The user denied this request from notchbase.";
 
-pub(super) enum Render {
-    Silent,
-    Claude { input: Value, suggestions: Option<Value> },
-    Codex,
-}
+type Reply = Box<dyn Fn(&Answer) -> Option<String>>;
+
+pub(super) struct Render(Option<Reply>);
 
 impl Render {
+    pub(super) fn silent() -> Self {
+        Self(None)
+    }
+
+    /// Prints whatever `reply` makes of an answer. Anything but a release goes to it.
+    pub(super) fn replying(reply: impl Fn(&Answer) -> Option<String> + 'static) -> Self {
+        Self(Some(Box::new(reply)))
+    }
+
     pub(super) fn output(&self, answer: &Answer) -> Option<String> {
-        let decision = match (self, answer) {
-            (Self::Silent, _) | (_, Answer::Release) | (Self::Codex, Answer::Answers { .. }) => return None,
-            (Self::Claude { suggestions: Some(suggestions), .. }, Answer::Always) => {
-                json!({ "behavior": "allow", "updatedPermissions": suggestions })
-            }
-            (Self::Claude { .. } | Self::Codex, Answer::Allow | Answer::Always) => json!({ "behavior": "allow" }),
-            (Self::Claude { .. }, Answer::Deny) => json!({ "behavior": "deny", "message": DENIED, "interrupt": true }),
-            (Self::Codex, Answer::Deny) => json!({ "behavior": "deny", "message": DENIED }),
-            (Self::Claude { input, .. }, Answer::Answers { picks }) => {
-                json!({ "behavior": "allow", "updatedInput": answered(input, picks)? })
-            }
-        };
-        let output = json!({
-            "hookSpecificOutput": {
-                "hookEventName": "PermissionRequest",
-                "decision": decision,
-            }
-        });
-        Some(output.to_string())
+        match (&self.0, answer) {
+            (None, _) | (_, Answer::Release) => None,
+            (Some(reply), answer) => reply(answer),
+        }
     }
 }
 
-/// Claude's AskUserQuestion input with an answers map added: each question's text to the chosen labels.
-fn answered(input: &Value, picks: &[Vec<usize>]) -> Option<Value> {
-    let questions = input.get("questions")?.as_array()?;
-    if questions.len() != picks.len() {
-        return None;
-    }
-    let mut answers = Map::new();
-    for (question, picked) in questions.iter().zip(picks) {
-        let text = question.get("question")?.as_str()?;
-        let options = question.get("options")?.as_array()?;
-        let labels: Option<Vec<&str>> = picked.iter().map(|index| label(options.get(*index)?)).collect();
-        let labels = labels.filter(|labels| !labels.is_empty())?;
-        answers.insert(text.to_owned(), Value::from(labels.join(JOINED)));
-    }
-    let mut updated = input.as_object()?.clone();
-    updated.insert("answers".to_owned(), Value::Object(answers));
-    Some(Value::Object(updated))
+/// The PermissionRequest decision Claude Code and Codex both read.
+pub(super) fn permission_request(decision: Value) -> String {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": decision,
+        }
+    })
+    .to_string()
 }
 
-fn label(option: &Value) -> Option<&str> {
-    option.get("label").and_then(Value::as_str).or_else(|| option.as_str())
+/// The same decision for an agent that wants it without `hookEventName`, like Kiro.
+pub(super) fn bare_permission_request(decision: Value) -> String {
+    json!({ "hookSpecificOutput": { "decision": decision } }).to_string()
 }

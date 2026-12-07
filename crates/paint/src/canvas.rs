@@ -94,18 +94,26 @@ impl Canvas {
     }
 
     pub fn text(&mut self, pos: Pos2, anchor: Align2, text: impl Into<String>, font: FontId, color: Color32) -> Rect {
-        let galley = self.painter.layout_no_wrap(text.into(), font, color);
+        let galley = self.line(text.into(), font, color);
         let rect = anchor.anchor_size(pos, galley.size());
         self.add(Shape::galley(rect.min, galley, color));
         rect
     }
 
     pub fn text_width(&self, text: impl Into<String>, font: FontId) -> f32 {
-        self.painter.layout_no_wrap(text.into(), font, Color32::WHITE).size().x
+        self.line(text.into(), font, Color32::WHITE).size().x
     }
 
     pub fn text_size(&self, text: impl Into<String>, font: FontId) -> egui::Vec2 {
-        self.painter.layout_no_wrap(text.into(), font, Color32::WHITE).size()
+        self.line(text.into(), font, Color32::WHITE).size()
+    }
+
+    /// One line of text. Set in a `figures` face, its digits all take the same width.
+    fn line(&self, text: String, font: FontId, color: Color32) -> Arc<egui::Galley> {
+        match crate::figures::applies(&font) {
+            true => crate::figures::layout(&self.painter, text, font, color),
+            false => self.painter.layout_no_wrap(text, font, color),
+        }
     }
 
     pub fn wrapped(&self, text: impl Into<String>, font: FontId, color: Color32, width: f32) -> Arc<egui::Galley> {

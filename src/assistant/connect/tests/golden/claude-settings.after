@@ -1,0 +1,16 @@
+{
+  // my Claude Code settings
+  "model": "opus",
+  "permissions": {
+    "allow": [
+      "Bash(git status)", // read only
+      "Read(~/notes/**)",
+      "mcp__notchbase__notch_notify",
+      "mcp__notchbase__notch_progress",
+      "mcp__notchbase__notch_done",
+      "mcp__notchbase__notch_ask"
+    ],
+    "deny": ["Read(./.env)"]
+  },
+  "hooks": {}
+}

@@ -34,6 +34,8 @@ const LABEL_SHOWN_FROM: f32 = 0.4;
 const REVEAL_SECS: f32 = 0.3;
 const CLICKABLE_FROM: f32 = 0.6;
 const RISE: f32 = 8.0;
+const DOTS_SECS: f32 = 0.25;
+const DOTS_ID: &str = "notchbase.welcome.dots";
 const PRIMARY_ID: &str = "notchbase.welcome.primary";
 const SECONDARY_ID: &str = "notchbase.welcome.secondary";
 
@@ -99,7 +101,7 @@ impl WelcomePage {
         let mark = ctx.canvas.mark();
         let actions = match view.stage {
             WelcomeStage::Hello => hello(ctx, view, live),
-            WelcomeStage::Step(_) => view.step().map(|step| step_ui(ctx, view, step, live)).unwrap_or_default(),
+            WelcomeStage::Step(_) => view.step().map(|step| step_ui(ctx, step, live)).unwrap_or_default(),
             WelcomeStage::AllSet => all_set(ctx, view, live),
         };
         let eased = 1.0 - (1.0 - self.reveal).powi(3);
@@ -107,6 +109,12 @@ impl WelcomePage {
             canvas::fade(shape, eased);
             shape.translate(vec2(0.0, RISE * (1.0 - eased)));
         }
+        // The dots stay where they are while the step above them changes, so they sit outside that rise.
+        let at = match view.stage {
+            WelcomeStage::Step(index) => Some(index),
+            _ => None,
+        };
+        dots(ctx, view.steps.len(), at);
         if actions.contains(&Action::WelcomeDone) {
             self.done = Some(!view.first_run);
         }
@@ -144,7 +152,7 @@ fn hello(ctx: &mut PageCtx<'_>, view: &WelcomeView, live: bool) -> Vec<Action> {
     }
 }
 
-fn step_ui(ctx: &mut PageCtx<'_>, view: &WelcomeView, step: &StepView, live: bool) -> Vec<Action> {
+fn step_ui(ctx: &mut PageCtx<'_>, step: &StepView, live: bool) -> Vec<Action> {
     let words = words(step.access);
     let granted = step.standing == Standing::Granted;
     let id = Id::new(("notchbase.welcome.asking", step.access));
@@ -161,11 +169,6 @@ fn step_ui(ctx: &mut PageCtx<'_>, view: &WelcomeView, step: &StepView, live: boo
     paint_card(ctx, &card);
     let top = ctx.rect.top() + buttons_top(ctx.canvas);
     let (primary, secondary) = buttons_between(ctx, top, (&asked.0, &choice), checked, live);
-    let at = match view.stage {
-        WelcomeStage::Step(index) => index,
-        _ => 0,
-    };
-    dots(ctx, view.steps.len(), at);
     match (primary, secondary) {
         (true, _) if granted => vec![Action::WelcomeNext],
         (true, _) => vec![Action::WelcomeAsk(step.access)],
@@ -284,18 +287,30 @@ fn buttons_at(ctx: &mut PageCtx<'_>, top: f32, choice: &Choice, live: bool) -> (
     (primary, secondary)
 }
 
-fn dots(ctx: &mut PageCtx<'_>, count: usize, at: usize) {
-    if count < 2 {
-        return;
+fn dots(ctx: &mut PageCtx<'_>, count: usize, at: Option<usize>) {
+    let id = Id::new(DOTS_ID);
+    let shown = ctx.ui.ctx().animate_bool_with_time(id, at.is_some() && count > 1, DOTS_SECS);
+    if let Some(at) = at {
+        ctx.ui.data_mut(|data| data.insert_temp(id.with("at"), at));
     }
-    let widths: Vec<f32> = (0..count).map(|index| if index == at { CURRENT_DOT } else { DOT }).collect();
+    let Some(at) = at.or_else(|| ctx.ui.data(|data| data.get_temp(id.with("at")))).filter(|_| shown > 0.01) else {
+        return;
+    };
+    let mark = ctx.canvas.mark();
+    let held: Vec<f32> = (0..count)
+        .map(|index| {
+            let current = if index == at { 1.0 } else { 0.0 };
+            ctx.ui.ctx().animate_value_with_time(id.with(index), current, DOTS_SECS)
+        })
+        .collect();
+    let widths: Vec<f32> = held.iter().map(|held| lerp(DOT, CURRENT_DOT, *held)).collect();
     let total = widths.iter().sum::<f32>() + DOT_SPACING * (count - 1) as f32;
     let mut left = ctx.rect.center().x - total * 0.5;
     let top = ctx.rect.top() + dots_top(ctx.canvas);
-    for (index, width) in widths.into_iter().enumerate() {
+    for (held, width) in held.into_iter().zip(widths) {
         let dot = Rect::from_min_size(pos2(left, top), vec2(width, DOT));
-        let tint = if index == at { label() } else { tertiary_label() };
-        ctx.canvas.rect(dot, DOT * 0.5, tint);
+        ctx.canvas.rect(dot, DOT * 0.5, color::mix(tertiary_label(), label(), held));
         left += width + DOT_SPACING;
     }
+    ctx.canvas.since(mark).iter_mut().for_each(|shape| canvas::fade(shape, shown));
 }

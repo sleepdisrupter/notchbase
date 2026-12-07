@@ -6,6 +6,9 @@ use crate::app::App;
 use crate::app::preview::previewing;
 use crate::audio::{AppId, MASTER};
 use crate::config;
+use crate::system::brightness::Changes as BrightnessChanges;
+
+use super::follow;
 
 const NOT_SAVED: &str = "Couldn't save the volume indicator setting";
 const BRIGHTNESS_NOT_SAVED: &str = "Couldn't save the brightness indicator setting";
@@ -14,7 +17,9 @@ impl App {
     pub(in crate::app) fn start_volume_indicator(&mut self) {
         let config = self.config.config();
         self.volume.set_enabled(config.volume.indicator && !previewing());
-        self.volume.set_brightness_enabled(config.brightness.indicator && !previewing());
+        let brightness = config.brightness.indicator && !previewing();
+        self.volume.set_brightness_enabled(brightness);
+        follow(&mut self.system.brightness, brightness, BrightnessChanges::start);
     }
 
     pub(in crate::app) fn set_volume_indicator(&mut self, on: bool) {
@@ -44,7 +49,8 @@ impl App {
         for key in self.volume.take_media_keys() {
             self.press_media_key(key);
         }
-        if let Some(level) = self.volume.take_brightness() {
+        let heard = self.system.brightness.as_ref().and_then(BrightnessChanges::take);
+        if let Some(level) = self.volume.take_brightness().or(heard) {
             self.update_notch(|notch| notch.show_brightness(level));
         }
         let Some(level) = self.volume.take_change() else { return };

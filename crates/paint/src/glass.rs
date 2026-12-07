@@ -28,6 +28,7 @@ const SWELLS_UP_TO: f32 = 120.0;
 const SHADOW: f32 = 0.3;
 const THICKNESS_LIGHT: f32 = 0.07;
 const THICKNESS_SHADE: f32 = 0.16;
+const LIFT: f32 = 0.14;
 const SEEN_THROUGH: &str = "notchbase.glass.seen-through";
 
 /// How see-through glass is this frame, from 0 (opaque) to 1.
@@ -66,6 +67,12 @@ impl Glass {
 
     fn is_flat(&self) -> bool {
         self.specular <= 0.0 && self.edge <= 0.0
+    }
+
+    /// The same glass a step brighter, for hovering. It moves toward pearl, so it stays inside the palette and
+    /// still shows on glass that is already tinted pearl.
+    pub fn lifted(self) -> Self {
+        Self { tint: mix(self.tint, crate::color::PEARL, LIFT), ..self }
     }
 
     pub fn lerp(a: Self, b: Self, t: f32) -> Self {

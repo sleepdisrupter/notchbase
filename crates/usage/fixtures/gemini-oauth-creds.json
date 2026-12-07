@@ -1,0 +1,8 @@
+{
+  "access_token": "ya29.fixture-access",
+  "refresh_token": "1//fixture-refresh",
+  "scope": "https://www.googleapis.com/auth/cloud-platform",
+  "token_type": "Bearer",
+  "id_token": "fixture.id.token",
+  "expiry_date": 1796000000000
+}

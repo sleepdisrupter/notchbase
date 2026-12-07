@@ -6,6 +6,7 @@ mod naming;
 mod options;
 mod recorder;
 mod region;
+pub mod replay;
 
 #[cfg(target_os = "macos")]
 mod macos;

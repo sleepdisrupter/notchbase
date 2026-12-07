@@ -6,7 +6,7 @@ use crate::days_from_civil;
 
 const STAMP_LEN: usize = 19;
 
-pub(super) fn parse(text: &str) -> Option<SystemTime> {
+pub(crate) fn parse(text: &str) -> Option<SystemTime> {
     let text = text.trim();
     if text.len() <= STAMP_LEN {
         return None;

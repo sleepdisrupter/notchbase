@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "fs": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem"],
+      "autoApprove": ["read_file"]
+    },
+    "notchbase": {
+      "command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+      "args": ["mcp"],
+      "autoApprove": ["notch_notify", "notch_progress", "notch_done", "notch_ask"]
+    }
+  }
+}

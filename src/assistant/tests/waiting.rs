@@ -1,7 +1,8 @@
 use std::time::Instant;
 
 use crate::assistant::board::Board;
-use crate::assistant::prompt::{PromptKind, Provider, Reply};
+use crate::assistant::prompt::{PromptKind, Reply};
+use crate::assistant::provider::Provider;
 use crate::assistant::wire::{Answer, Event, Signal};
 
 fn event(provider: Provider, session: &str, agent: Option<&str>, started_ms: u64, signal: Signal) -> Event {

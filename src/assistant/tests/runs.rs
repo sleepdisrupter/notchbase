@@ -1,7 +1,8 @@
 use std::time::{Duration, Instant};
 
 use crate::assistant::board::Board;
-use crate::assistant::prompt::{PromptKind, Provider, Reply};
+use crate::assistant::prompt::{PromptKind, Reply};
+use crate::assistant::provider::Provider;
 use crate::assistant::wire::{Event, Signal};
 
 const MINUTE: u64 = 60_000;

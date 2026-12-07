@@ -9,6 +9,7 @@ The notch itself. A `Notch` (in `mod.rs`) holds everything one notch window show
 - `music/`, `ask/` and `drop_zone/` are the song, assistant questions and the drop well.
 - `panel/` is the open panel: the header, the page under it and switching between pages.
 - `state.rs` is the notch's state as tools see it.
+- `crossfade.rs` keeps the state a painter showed before under an id in egui's memory and fades it out beside the new one (`swap`), so a word or a mark that changes (a download's stage, a device's battery, the drop well's caption) never swaps in one frame.
 - `preview/` has the sample states for `NOTCHBASE_PREVIEW`, and `tests/` drives whole notches through their frames.
 
 The notch never owns a service. It reads `PanelData` and answers with `Action`s, both in `src/bridge`. [wiki/Notch.md](../../wiki/Notch.md) covers every mode and motion, and [wiki/Previews.md](../../wiki/Previews.md) how to look at any state without a real window.

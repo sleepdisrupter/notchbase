@@ -6,6 +6,7 @@ use egui::{Align2, Id, Rect, Sense, pos2, vec2};
 use notchbase_sdk::clock;
 
 use crate::pages::PageCtx;
+use crate::ui::canvas::Canvas;
 use crate::ui::color::{secondary_label, white};
 use crate::ui::spring::lerp;
 use crate::ui::{controls, font};
@@ -14,7 +15,6 @@ pub(super) const HEIGHT: f32 = 16.0;
 const THIN: f32 = 4.0;
 const THICK: f32 = 7.0;
 const TRACK: f32 = 0.16;
-const DIGIT: f32 = 6.4;
 const TIME_GAP: f32 = 10.0;
 
 #[derive(Default)]
@@ -37,7 +37,7 @@ impl Scrubber {
     ) -> Option<f64> {
         let sense = if interactive { Sense::click_and_drag() } else { Sense::hover() };
         let times = area;
-        let area = bar(area, duration);
+        let area = bar(ctx.canvas, area, duration);
         let response = ctx.ui.interact(area, Id::new("notchbase.media.scrubber"), sense);
         let grip = controls::animate(
             ctx.ui,
@@ -77,12 +77,16 @@ fn paint_times(ctx: &mut PageCtx<'_>, area: Rect, position: f64, duration: f64) 
     ctx.canvas.text(pos2(area.right(), y), Align2::RIGHT_CENTER, remaining, font::subheadline(), tint);
 }
 
-fn time_room(duration: f64) -> f32 {
-    (time_label(duration).len() + 1) as f32 * DIGIT + TIME_GAP
+/// The room each time takes: the widest the remaining time can be (a minus and zeros, the widest digits), measured
+/// in the font, so the bar sits the same distance from both times and never moves as the seconds tick.
+fn time_room(canvas: &Canvas, duration: f64) -> f32 {
+    let widest: String =
+        format!("-{}", time_label(duration)).chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+    canvas.text_width(&widest, font::subheadline()) + TIME_GAP
 }
 
-fn bar(area: Rect, duration: f64) -> Rect {
-    let room = time_room(duration).min(area.width() * 0.25);
+fn bar(canvas: &Canvas, area: Rect, duration: f64) -> Rect {
+    let room = time_room(canvas, duration).min(area.width() * 0.25);
     Rect::from_min_max(pos2(area.left() + room, area.top()), pos2(area.right() - room, area.bottom()))
 }
 
@@ -97,11 +101,14 @@ mod tests {
     #[test]
     fn bar_sits_between_times() {
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(340.0, HEIGHT));
-        let short = bar(area, 200.0);
-        assert_eq!(short.left(), 340.0 - short.right());
-        assert_eq!(short.left(), 5.0 * DIGIT + TIME_GAP);
-        assert!(bar(area, 4000.0).width() < short.width());
-        assert_eq!(bar(area, 199.0), short, "the bar never moves as the seconds tick");
+        crate::pages::harness::Harness::new().frame(Vec::new(), |ctx| {
+            let short = bar(ctx.canvas, area, 200.0);
+            assert_eq!(short.left(), 340.0 - short.right());
+            let zeros = ctx.canvas.text_width("-0:00", font::subheadline());
+            assert!((short.left() - (zeros + TIME_GAP)).abs() < 0.01, "measured in the font: {}", short.left());
+            assert!(bar(ctx.canvas, area, 4000.0).width() < short.width());
+            assert_eq!(bar(ctx.canvas, area, 199.0), short, "the bar never moves as the seconds tick");
+        });
     }
 
     #[test]

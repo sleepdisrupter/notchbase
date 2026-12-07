@@ -1,0 +1,33 @@
+// Zed settings
+{
+  "theme": "One Dark",
+  "agent": {
+    // keep asking before the terminal runs anything
+    "default_model": { "provider": "anthropic", "model": "claude-sonnet-5-5" },
+    "tool_permissions": {
+      "default": "confirm",
+      "tools": {
+        "terminal": { "default": "confirm" },
+        "mcp:notchbase:notch_notify": {
+          "default": "allow"
+        },
+        "mcp:notchbase:notch_progress": {
+          "default": "allow"
+        },
+        "mcp:notchbase:notch_done": {
+          "default": "allow"
+        },
+        "mcp:notchbase:notch_ask": {
+          "default": "allow"
+        }
+      }
+    }
+  },
+  "context_servers": {
+    "notchbase": {
+      "command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+      "args": ["mcp"],
+      "timeout": 3600
+    }
+  }
+}

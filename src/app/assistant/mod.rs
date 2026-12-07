@@ -1,13 +1,17 @@
-//! Claude Code and Codex: their hooks, the questions they ask in the notch and the answers sent back.
+//! The agents notchbase watches, all at once: their hooks, the questions they ask in the notch and the answers sent back.
 
 pub(super) mod agents;
+pub(super) mod connect;
+mod mcp;
+mod usage;
 mod view;
 
 use crate::assistant::{self, Hooks, Prompt, PromptKind, Provider, Question, Reply};
 use crate::bridge::{Action, Ask, Choices};
+use crate::config::{AgentConfig, Config};
 
 use super::App;
-use super::config::{assistant_of, hooked, provider_key};
+use super::config::{assistant_of, hooked, watched};
 use super::preview::previewing;
 
 const NOT_SAVED: &str = "Couldn't save the setting";
@@ -21,25 +25,31 @@ impl App {
         if !self.inbox.running() {
             eprintln!("notchbase: {NOT_LISTENING}");
         }
-        self.connect_assistant(None, false);
+        self.connect_assistant(&[], &[], false);
     }
 
-    pub(super) fn set_assistant(&mut self, assistant: Option<Provider>) {
-        if assistant_of(self.config.config()) == assistant {
+    /// Turns one agent on or off, leaving the others as they are.
+    pub(super) fn set_agent(&mut self, provider: Provider, on: bool) {
+        if watched(self.config.config()).contains(&provider) == on {
             return;
         }
-        let was = self.hooked_provider();
+        let was = self.hooked_providers();
         let saved = self.config.update(|config| {
-            if let Some(provider) = assistant {
-                config.assistant.provider = provider_key(provider).to_owned();
+            if on && !config.assistant.enabled {
+                // Nothing was on. Turning one agent on mustn't bring back the one chosen before.
+                for other in Provider::all() {
+                    config.assistant.agents.insert(other.key().to_owned(), AgentConfig { enabled: false });
+                }
+                config.assistant.enabled = true;
             }
-            config.assistant.enabled = assistant.is_some();
+            config.assistant.agents.insert(provider.key().to_owned(), AgentConfig { enabled: on });
         });
         if let Err(err) = saved {
             self.report(NOT_SAVED, err);
         }
         self.tabs = super::tools::tabs(self.config.config(), self.tools.hosts());
-        self.connect_assistant(was, true);
+        let added = [provider].into_iter().filter(|_| on).collect::<Vec<_>>();
+        self.connect_assistant(&was, &added, true);
         self.redraw_notch();
     }
 
@@ -52,18 +62,20 @@ impl App {
     }
 
     fn set_hooked(&mut self, change: impl FnOnce(&mut crate::config::Config)) {
-        let was = self.hooked_provider();
+        let was = self.hooked_providers();
         if let Err(err) = self.config.update(change) {
             self.report(NOT_SAVED, err);
         }
-        self.connect_assistant(was, true);
+        self.connect_assistant(&was, &[], true);
         self.redraw_notch();
     }
 
-    pub(super) fn hooked_provider(&self) -> Option<Provider> {
-        hooked(self.config.config()).map(|(provider, _)| provider)
+    /// The agents whose hooks are in place now.
+    pub(super) fn hooked_providers(&self) -> Vec<Provider> {
+        hooked(self.config.config()).into_iter().map(|(provider, _)| provider).collect()
     }
 
+    /// The agent whose plan usage the Stats page shows.
     pub(super) fn assistant(&self) -> Option<Provider> {
         assistant_of(self.config.config())
     }
@@ -101,34 +113,64 @@ impl App {
         self.update_notch(|notch| notch.show_ask(ask.clone()));
     }
 
-    pub(super) fn connect_assistant(&mut self, disconnect: Option<Provider>, announce: bool) {
+    /// Brings the board and every agent's hooks in line with the settings: hooks for each agent that's on, and none
+    /// left behind for one that isn't. `was` are the agents hooked before, `added` the ones just switched on, whose
+    /// problems are always shown, and `announce` says whether to speak up about the others.
+    pub(super) fn connect_assistant(&mut self, was: &[Provider], added: &[Provider], announce: bool) {
         let hooked = hooked(self.config.config());
-        let chosen = hooked.map(|(provider, _)| provider);
-        for provider in Provider::ALL {
-            self.inbox.set_enabled(provider, chosen == Some(provider));
+        for provider in Provider::all() {
+            self.inbox.set_enabled(provider, hooked.iter().any(|(on, _)| *on == provider));
         }
+        // AI clients that reach the notch through `notchbase mcp` follow the assistant's master switch, whichever agents
+        // are on, and their questions only while questions may go in the notch.
+        let config = self.config.config();
+        self.inbox.set_enabled(Provider::Mcp, serves_mcp(config));
+        self.inbox.allow_mcp_questions(config.assistant.questions_in_notch);
         if manages_hooks() {
-            if let Some(provider) = disconnect.filter(|&provider| chosen != Some(provider))
-                && let Err(err) = assistant::uninstall(provider)
-            {
-                eprintln!("notchbase: couldn't remove {} hooks: {err}", provider.title());
+            for provider in was.iter().filter(|provider| !hooked.iter().any(|(on, _)| on == *provider)) {
+                if let Err(err) = assistant::uninstall(*provider) {
+                    eprintln!("notchbase: couldn't remove {} hooks: {err}", provider.app());
+                }
             }
-            if let Some((provider, hooks)) = hooked {
-                self.install_hooks(provider, hooks, announce);
+            for (provider, hooks) in hooked {
+                self.install_hooks(provider, hooks, announce, added.contains(&provider));
             }
+            self.sync_statusline();
         }
         self.refresh_prompts(true);
     }
 
-    fn install_hooks(&mut self, provider: Provider, hooks: Hooks, announce: bool) {
+    /// Claude Code's status line carries Claude's exact plan usage: ours is in place while Claude is on, with theirs
+    /// chained after it, and out again, theirs restored, when it isn't.
+    fn sync_statusline(&self) {
+        let on = watched(self.config.config()).contains(&Provider::Claude);
+        let done = if on { assistant::install_statusline() } else { assistant::uninstall_statusline() };
+        if let Err(err) = done {
+            eprintln!("notchbase: couldn't set up Claude Code's status line: {err}");
+        }
+    }
+
+    fn install_hooks(&mut self, provider: Provider, hooks: Hooks, announce: bool, added: bool) {
         let fresh = !assistant::installed(provider, hooks);
+        // An agent that isn't installed here is only worth a word when it was just switched on.
+        let speak = added || (announce && assistant::detected(provider));
         match assistant::install(provider, hooks) {
-            Ok(()) if fresh && announce && provider == Provider::Codex => self.notify(TRUST_CODEX),
+            Ok(()) if fresh && speak && provider == Provider::Codex => self.notify(TRUST_CODEX),
             Ok(()) => {}
-            Err(err) if announce => self.report(NOT_CONNECTED, err),
+            Err(err) if speak => self.report(NOT_CONNECTED, err),
             Err(err) => eprintln!("notchbase: {NOT_CONNECTED}: {err}"),
         }
     }
+}
+
+/// Whether AI clients of `notchbase mcp` are served: while the assistant is on, with or without an agent switched on.
+pub(super) fn serves_mcp(config: &Config) -> bool {
+    config.assistant.enabled
+}
+
+/// Whether live activities show in the closed notch, for the agents and for the AI clients alike.
+pub(super) fn shows_progress(config: &Config) -> bool {
+    config.assistant.enabled && config.assistant.progress_in_notch
 }
 
 fn manages_hooks() -> bool {
@@ -265,6 +307,21 @@ mod tests {
     }
 
     #[test]
+    fn a_client_question_names_the_client_and_only_offers_its_options() {
+        let mut asked = prompt(1, question(&["Deploy", "Not yet"], true));
+        (asked.provider, asked.project, asked.session) =
+            (Provider::Mcp, "Claude Desktop".into(), "mcp:Claude Desktop".into());
+        let ask = next_ask(&[asked]).unwrap();
+        assert_eq!(
+            (ask.provider, ask.context.as_str(), ask.title.as_str()),
+            (Provider::Mcp, "Claude Desktop", "Ship it?")
+        );
+        let Choices::Questions(questions) = &ask.choices else { panic!("an answerable question, never a permission") };
+        assert_eq!(questions[0].offers.len(), 2);
+        assert_eq!(assistant::Provider::Mcp.approvals(), assistant::Approvals::Questions);
+    }
+
+    #[test]
     fn finished_turns_dont_pop() {
         let done = prompt(1, PromptKind::Finished { message: "Done".into() });
         assert_eq!(next_ask(std::slice::from_ref(&done)), None);
@@ -286,6 +343,33 @@ mod tests {
         assert_eq!(pinned_ask(&prompts, Some(9)), None);
         assert_eq!(pinned_ask(&prompts, None), None);
         assert_eq!(title_of(&prompts[0]), "Claude needs input");
+    }
+
+    #[test]
+    fn ai_clients_follow_the_master_switch_alone() {
+        let mut config = Config::default();
+        config.assistant.agents.insert("claude".into(), AgentConfig { enabled: false });
+        assert!(watched(&config).is_empty());
+        assert!(serves_mcp(&config), "no agent on, and the clients are still served");
+        config.assistant.enabled = false;
+        assert!(!serves_mcp(&config));
+        config.assistant.enabled = true;
+        config.assistant.agents.insert("claude".into(), AgentConfig { enabled: true });
+        config.assistant.questions_in_notch = false;
+        assert!(serves_mcp(&config), "questions off refuses only their questions, not the clients");
+    }
+
+    #[test]
+    fn progress_in_the_notch_decides_live_activities_for_everyone() {
+        let mut config = Config::default();
+        assert!(shows_progress(&config));
+        config.assistant.agents.insert("claude".into(), AgentConfig { enabled: false });
+        assert!(shows_progress(&config), "an AI client's progress needs no agent on");
+        config.assistant.progress_in_notch = false;
+        assert!(!shows_progress(&config));
+        config.assistant.progress_in_notch = true;
+        config.assistant.enabled = false;
+        assert!(!shows_progress(&config));
     }
 
     #[test]

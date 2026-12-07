@@ -1,0 +1,21 @@
+// Kilo
+{
+  "mcp": {
+    "memory": {
+      "type": "local",
+      "command": ["npx", "-y", "@modelcontextprotocol/server-memory"],
+      "enabled": true
+    },
+    "notchbase": {
+      "type": "local",
+      "command": ["/Applications/notchbase.app/Contents/MacOS/notchbase", "mcp"],
+      "enabled": true
+    }
+  },
+  "permission": {
+    "notchbase_notch_notify": "allow",
+    "notchbase_notch_progress": "allow",
+    "notchbase_notch_done": "allow",
+    "notchbase_notch_ask": "allow"
+  }
+}

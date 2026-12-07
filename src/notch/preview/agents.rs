@@ -57,6 +57,7 @@ impl Notch {
             }),
             Preview::AgentsEmpty => Some(AgentsView::default()),
             Preview::AgentsMany => Some(many(now)),
+            Preview::AgentsMixed => Some(mixed(now)),
             _ => None,
         }
     }
@@ -81,6 +82,30 @@ fn many(now: u64) -> AgentsView {
     }
 }
 
+/// Every agent notchbase can watch at once: the ones that wait come first, the one that waited longest on top.
+fn mixed(now: u64) -> AgentsView {
+    let all: Vec<Provider> = Provider::all().collect();
+    let mut agents = all.iter().cycle();
+    let mut of = |project: &str, since: u64, waiting: bool, doing| {
+        let provider = agents.next().copied().unwrap_or(Provider::Claude);
+        let run = Run { provider, ..run(project, now - since, waiting, doing) };
+        let prompt = waiting.then(|| (PROMPT_ID, PERMISSION.to_owned()));
+        row(run, prompt)
+    };
+    let mut running = vec![
+        of("notchbase", EDITING_FOR_MS, false, Some("Editing")),
+        of("website", THINKING_FOR_MS, false, None),
+        of("api", 2 * WAITING_FOR_MS, true, Some("Running")),
+        of("docs", WAITING_FOR_MS / 2, true, Some("Running")),
+        of("mobile", 2 * THINKING_FOR_MS, false, Some("Reading")),
+    ];
+    running.sort_by_key(|row| (!row.run.waiting, row.run.waiting_since_ms.unwrap_or(row.run.since_ms)));
+    AgentsView {
+        running,
+        recent: vec![finished(1, "rocket", "Shipped the fix, tests green.", ROCKET_TOOK, now - ROCKET_ENDED_MS)],
+    }
+}
+
 fn run(project: &str, since_ms: u64, waiting: bool, doing: Option<&'static str>) -> Run {
     Run {
         provider: Provider::Claude,
@@ -88,6 +113,7 @@ fn run(project: &str, since_ms: u64, waiting: bool, doing: Option<&'static str>)
         project: project.to_owned(),
         since_ms,
         waiting,
+        waiting_since_ms: waiting.then_some(since_ms),
         doing,
         window: Some(NO_SUCH_PROCESS),
     }
@@ -101,6 +127,7 @@ fn finished(id: u64, project: &str, message: &str, took: Duration, ended_ms: u64
     Finished {
         id,
         provider: Provider::Claude,
+        session: "s".into(),
         project: project.to_owned(),
         message: message.to_owned(),
         took,

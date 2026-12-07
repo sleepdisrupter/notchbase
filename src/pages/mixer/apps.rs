@@ -20,7 +20,7 @@ const REASON_PAD: f32 = 6.0;
 const EMPTY_GLYPH: f32 = 16.0;
 const EMPTY_GLYPH_GAP: f32 = 6.0;
 const UNSUPPORTED: &str = "Per-app volume isn't available";
-const NOTHING_PLAYING: &str = "Nothing is playing";
+const NOTHING_PLAYING: &str = "Nothing playing";
 
 struct Body {
     page: Rect,

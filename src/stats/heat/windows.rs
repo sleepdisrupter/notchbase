@@ -38,7 +38,11 @@ pub(super) struct Reader {
 }
 
 impl Reader {
-    pub(super) fn open() -> Option<Self> {
+    pub(super) fn open(_wake: crate::poll::Wake, temperatures: bool) -> Option<Self> {
+        Self::open_query(temperatures, true)
+    }
+
+    fn open_query(temperatures: bool, speed: bool) -> Option<Self> {
         let mut handle = PDH_HQUERY::default();
         if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut handle) } != PDH_OK {
             return None;
@@ -48,21 +52,36 @@ impl Reader {
             let mut counter = PDH_HCOUNTER::default();
             (unsafe { PdhAddEnglishCounterW(query.0, path, 0, &mut counter) } == PDH_OK).then_some(counter)
         };
-        let zones = add(ZONES_PRECISE).map(|c| (c, 0.1)).or_else(|| add(ZONES).map(|c| (c, 1.0)));
-        let limit = add(PERFORMANCE_LIMIT);
+        let zones = temperatures
+            .then(|| add(ZONES_PRECISE).map(|c| (c, 0.1)).or_else(|| add(ZONES).map(|c| (c, 1.0))))
+            .flatten();
+        let limit = speed.then(|| add(PERFORMANCE_LIMIT)).flatten();
         if zones.is_none() && limit.is_none() {
             return None;
         }
         Some(Self { query, zones, limit, items: Vec::new() })
     }
 
-    pub(super) fn read(&mut self) -> Heat {
+    pub(super) fn event_driven(&self) -> bool {
+        false
+    }
+
+    pub(super) fn read(&mut self, temperatures: bool) -> Heat {
         if unsafe { PdhCollectQueryData(self.query.0) } != PDH_OK {
             return Heat::default();
         }
-        let cpu = self.hottest_zone();
+        let cpu = temperatures.then(|| self.hottest_zone()).flatten();
         let limit = self.limit.and_then(value).filter(|percent| *percent > 0.0);
         Heat { cpu, gpu: None, limit: limit.map_or(Limit::Unknown, |percent| Limit::Speed((percent / 100.0) as f32)) }
+    }
+
+    pub(super) fn for_notice(&mut self, heat: Heat) -> Heat {
+        let cpu = if self.zones.is_some() {
+            self.hottest_zone()
+        } else {
+            Self::open_query(true, false).and_then(|mut reader| reader.read(true).cpu)
+        };
+        Heat { cpu, ..heat }
     }
 
     fn hottest_zone(&mut self) -> Option<f32> {

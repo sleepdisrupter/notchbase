@@ -50,7 +50,7 @@ impl RowFrame {
         let hover = controls::animate(ui, scope.with((id, "hover")), over_row);
         let icon_hover = controls::animate(ui, scope.with((id, "icon-hover")), live && toggle.hovered());
         let down = live && drag.is_pointer_button_down_on();
-        let pressed = (toggle.is_pointer_button_down_on() && live) as u8 as f32;
+        let pressed = controls::animate(ui, scope.with((id, "icon-press")), live && toggle.is_pointer_button_down_on());
         let wheel = if over_row { crate::ui::scroll::across(ui) } else { 0.0 };
         Self {
             row,

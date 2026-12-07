@@ -1,6 +1,7 @@
 //! What each row says: what a run is doing, how long it took and when it ended.
 
-use crate::assistant::{Finished, Provider, Run};
+use crate::assistant::{Finished, Run};
+use crate::bridge::AgentSwitch;
 use crate::ui::agent_mark::clock;
 
 const THINKING: &str = "Thinking";
@@ -56,11 +57,14 @@ pub(super) fn nothing() -> &'static str {
     NOTHING
 }
 
-pub(super) fn who_shows_up(assistant: Option<Provider>) -> &'static str {
-    match assistant {
-        Some(Provider::Claude) => "Claude Code shows up here while it works",
-        Some(Provider::Codex) => "Codex shows up here while it works",
-        None => "Claude Code and Codex show up here while they work",
+/// Who to expect here: the agents that are on, by name when there are only a few.
+pub(super) fn who_shows_up(agents: &[AgentSwitch]) -> String {
+    let on: Vec<&str> = agents.iter().filter(|agent| agent.on).map(|agent| agent.provider.app()).collect();
+    match on.as_slice() {
+        [] => "Turn on an agent in Settings to see it here".to_owned(),
+        [one] => format!("{one} shows up here while it works"),
+        [first, second] => format!("{first} and {second} show up here while they work"),
+        _ => "Your agents show up here while they work".to_owned(),
     }
 }
 
@@ -69,6 +73,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::assistant::Provider;
 
     fn run(waiting: bool, doing: Option<&'static str>) -> Run {
         Run {
@@ -77,6 +82,7 @@ mod tests {
             project: "p".into(),
             since_ms: 1_000,
             waiting,
+            waiting_since_ms: None,
             doing,
             window: None,
         }
@@ -96,6 +102,7 @@ mod tests {
         let done = Finished {
             id: 1,
             provider: Provider::Claude,
+            session: "s".into(),
             project: "rocket".into(),
             message: String::new(),
             took: Duration::from_secs(151),
@@ -142,8 +149,11 @@ mod tests {
 
     #[test]
     fn empty_page_names_assistant() {
-        assert!(who_shows_up(Some(Provider::Claude)).starts_with("Claude Code shows"));
-        assert!(who_shows_up(Some(Provider::Codex)).starts_with("Codex shows"));
-        assert!(who_shows_up(None).contains("and Codex show"));
+        let agent = |provider, on| AgentSwitch { provider, on, found: true };
+        let claude = [agent(Provider::Claude, true), agent(Provider::Codex, false)];
+        assert!(who_shows_up(&claude).starts_with("Claude Code shows"));
+        let both = [agent(Provider::Claude, true), agent(Provider::Codex, true)];
+        assert_eq!(who_shows_up(&both), "Claude Code and Codex show up here while they work");
+        assert!(who_shows_up(&[agent(Provider::Claude, false)]).contains("Turn on an agent"));
     }
 }

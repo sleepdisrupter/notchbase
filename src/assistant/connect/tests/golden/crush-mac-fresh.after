@@ -1,0 +1,12 @@
+{
+  "mcp": {
+    "notchbase": {
+      "type": "stdio",
+      "command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+      "args": ["mcp"]
+    }
+  },
+  "permissions": {
+    "allowed_tools": ["mcp_notchbase_notch_notify", "mcp_notchbase_notch_progress", "mcp_notchbase_notch_done", "mcp_notchbase_notch_ask"]
+  }
+}

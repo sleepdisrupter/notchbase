@@ -38,9 +38,9 @@ impl MediaPage {
 
     pub fn ui(&mut self, ctx: &mut PageCtx<'_>, now_playing: Option<&NowPlaying>, mixer: &Mixer) -> Vec<Action> {
         let page = ctx.rect;
-        let top = mixer_top(self.player.height(now_playing));
         ctx.rect = Rect::from_min_max(page.min, pos2(page.right(), page.top() + self.player.height(now_playing)));
         let mut actions = self.player.ui(ctx, now_playing);
+        let top = mixer_top(self.player.height(now_playing));
         ctx.rect = Rect::from_min_max(pos2(page.left(), page.top() + top), page.max);
         actions.extend(self.mixer.ui(ctx, mixer));
         ctx.rect = page;

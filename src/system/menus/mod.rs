@@ -1,37 +1,44 @@
-//! Where the front app's menus end, read every 700 ms, so the notch can step aside when they run under it.
+//! Where the front app's menus end, so the notch can step aside when they run under it.
 
 mod edge;
 
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "macos")]
-use self::macos as imp;
-
-#[cfg(not(target_os = "macos"))]
-mod other;
-#[cfg(not(target_os = "macos"))]
-use self::other as imp;
-
-use std::time::Duration;
 
 use egui::Rect;
 
-use crate::poll::Poll;
+use crate::poll::Latest;
+#[cfg(target_os = "macos")]
+use crate::poll::Worker;
 
 pub use edge::edge_in;
 
-const EVERY: Duration = Duration::from_millis(700);
-
 pub struct MenuWatch {
-    poll: Poll<Vec<Rect>>,
+    #[cfg(target_os = "macos")]
+    worker: Worker<Latest<Vec<Rect>>>,
+    #[cfg(not(target_os = "macos"))]
+    latest: Latest<Vec<Rect>>,
 }
 
 impl MenuWatch {
     pub fn start() -> Self {
-        Self { poll: Poll::start("notchbase-menus", EVERY, imp::reader) }
+        #[cfg(target_os = "macos")]
+        {
+            Self { worker: Worker::start("notchbase-menus", Latest::default(), macos::watch) }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let latest = Latest::default();
+            latest.publish(Vec::new());
+            Self { latest }
+        }
     }
 
     pub fn take(&self) -> Option<Vec<Rect>> {
-        self.poll.take()
+        #[cfg(target_os = "macos")]
+        let latest = self.worker.state();
+        #[cfg(not(target_os = "macos"))]
+        let latest = &self.latest;
+        latest.take()
     }
 }

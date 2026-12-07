@@ -32,6 +32,7 @@ pub(super) fn paint(scene: &mut Scene, node: &Node, rect: Rect, id: Id) {
             paint(scene, chosen, rect, id);
         }
         Node::Keyed { key, child } => paint(scene, child, rect, Id::new(("notchbase.keyed", key.as_str())).with(id)),
+        Node::Swap { id: name, key, child } => super::swap::paint(scene, name, key, child, rect, id),
         Node::Pan { child, offset, on_pan, on_tap } => {
             super::pan::paint(scene, &Pan { child, offset: *offset, on_pan: *on_pan, on_tap: *on_tap }, rect, id);
         }

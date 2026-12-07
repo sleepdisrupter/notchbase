@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use super::Part;
 use crate::platform::{self, KnownDir};
 
-pub(crate) const DEVELOPER: [&str; 22] = [
+pub(crate) const DEVELOPER: [&str; 25] = [
     ".cargo",
     ".rustup",
     ".npm",
@@ -28,8 +28,12 @@ pub(crate) const DEVELOPER: [&str; 22] = [
     "go",
     "miniconda3",
     "Developer",
+    ".nuget",
+    ".dotnet",
+    "scoop",
 ];
 const MACHINES: [&str; 4] = ["Parallels", "Virtual Machines", "Virtual Machines.localized", "UTM"];
+#[cfg(not(windows))]
 const TOOLS: &str = "Homebrew";
 const TRASH: &str = "Trash";
 
@@ -51,13 +55,10 @@ pub(super) struct Root {
 }
 
 pub(super) fn roots() -> Vec<Root> {
-    let fixed = |name: &str, path: &str, plan| Root { name: name.to_owned(), path: PathBuf::from(path), plan };
-    let mut roots = vec![
-        fixed("Applications", "/Applications", Plan::Each(Part::Apps)),
-        fixed("Library", "/Library", Plan::Each(Part::System)),
-        fixed("Shared", "/Users/Shared", Plan::Files(Part::Other)),
-        fixed(TOOLS, "/opt", Plan::Whole(Part::Developer)),
-    ];
+    #[cfg(windows)]
+    let mut roots = windows_roots(|name| std::env::var_os(name).map(PathBuf::from));
+    #[cfg(not(windows))]
+    let mut roots = mac_roots();
     let home = platform::known_dir(KnownDir::Home);
     for entry in home.and_then(|home| std::fs::read_dir(home).ok()).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -67,15 +68,42 @@ pub(super) fn roots() -> Vec<Root> {
     roots
 }
 
+fn fixed(name: &str, path: impl Into<PathBuf>, plan: Plan) -> Root {
+    Root { name: name.to_owned(), path: path.into(), plan }
+}
+
+#[cfg(not(windows))]
+fn mac_roots() -> Vec<Root> {
+    vec![
+        fixed("Applications", "/Applications", Plan::Each(Part::Apps)),
+        fixed("Library", "/Library", Plan::Each(Part::System)),
+        fixed("Shared", "/Users/Shared", Plan::Files(Part::Other)),
+        fixed(TOOLS, "/opt", Plan::Whole(Part::Developer)),
+    ]
+}
+
+/// Where Windows keeps what isn't in your own folder. The Windows folder itself isn't measured: it is full of hard
+/// links that would be counted twice, and "Everything else" already holds it.
+#[cfg(any(windows, test))]
+fn windows_roots(var: impl Fn(&str) -> Option<PathBuf>) -> Vec<Root> {
+    let mut roots = Vec::new();
+    for name in ["ProgramFiles", "ProgramFiles(x86)"] {
+        roots.extend(var(name).map(|path| fixed("Program Files", path, Plan::Each(Part::Apps))));
+    }
+    roots.extend(var("ProgramData").map(|path| fixed("ProgramData", path, Plan::Each(Part::System))));
+    roots.extend(var("PUBLIC").map(|path| fixed("Public", path, Plan::Files(Part::Other))));
+    roots
+}
+
 fn in_home(name: &str) -> (String, Plan) {
     let plan = match name {
         "Applications" => Plan::Each(Part::Apps),
         "Documents" => Plan::Files(Part::Documents),
         "Desktop" => Plan::Files(Part::Desktop),
         "Downloads" => Plan::Files(Part::Downloads),
-        "Pictures" | "Movies" => Plan::Files(Part::Media),
+        "Pictures" | "Movies" | "Videos" => Plan::Files(Part::Media),
         "Music" => Plan::Files(Part::Music),
-        "Library" => Plan::Library,
+        "Library" | "AppData" => Plan::Library,
         ".Trash" => return (TRASH.to_owned(), Plan::Whole(Part::Other)),
         _ if MACHINES.contains(&name) => Plan::Files(Part::Machines),
         _ if DEVELOPER.contains(&name) => return (pretty(name), Plan::Whole(Part::Developer)),
@@ -88,6 +116,8 @@ pub(super) fn in_library(name: &str) -> Plan {
     match name {
         "Caches" => Plan::Caches,
         "Application Support" | "Containers" | "Group Containers" => Plan::Each(Part::AppData),
+        // The three folders inside a Windows profile's AppData.
+        "Local" | "Roaming" | "LocalLow" => Plan::Each(Part::AppData),
         "Developer" => Plan::Each(Part::Developer),
         _ => Plan::Whole(Part::AppData),
     }
@@ -128,7 +158,31 @@ mod tests {
         assert_eq!(in_library("Caches"), Plan::Caches);
         assert_eq!(in_library("Containers"), Plan::Each(Part::AppData));
         assert_eq!(in_library("Mail"), Plan::Whole(Part::AppData));
-        assert!(roots().iter().any(|root| root.name == "Applications" && root.plan == Plan::Each(Part::Apps)));
+        assert_eq!(in_home("Videos").1, Plan::Files(Part::Media));
+        assert_eq!(in_home("AppData").1, Plan::Library);
+        assert_eq!(in_library("Roaming"), Plan::Each(Part::AppData));
+        assert!(!roots().is_empty());
+    }
+
+    #[test]
+    fn windows_roots_follow_the_environment() {
+        let vars = |name: &str| match name {
+            "ProgramFiles" => Some(PathBuf::from(r"C:\Program Files")),
+            "ProgramData" => Some(PathBuf::from(r"C:\ProgramData")),
+            "PUBLIC" => Some(PathBuf::from(r"C:\Users\Public")),
+            _ => None,
+        };
+        let roots = windows_roots(vars);
+        let plans: Vec<_> = roots.iter().map(|root| (root.name.as_str(), root.plan)).collect();
+        assert_eq!(
+            plans,
+            [
+                ("Program Files", Plan::Each(Part::Apps)),
+                ("ProgramData", Plan::Each(Part::System)),
+                ("Public", Plan::Files(Part::Other)),
+            ]
+        );
+        assert!(windows_roots(|_| None).is_empty());
     }
 
     #[test]

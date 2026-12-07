@@ -2,6 +2,8 @@
 //! changes, and outboxes and mailboxes that carry items back to the app.
 
 mod latest;
+#[cfg(target_os = "macos")]
+mod macos;
 mod mailbox;
 mod outbox;
 mod worker;
@@ -13,15 +15,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 pub use latest::Latest;
+#[cfg(target_os = "macos")]
+pub use macos::Observation;
 pub use mailbox::Mailbox;
 pub use outbox::Outbox;
 pub use worker::{Shift, Worker};
 
 /// Wakes the app's event loop, so it looks at what changed.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
-
-/// A poll sleeps in steps this long, so dropping it stops the thread within one.
-const NAP: Duration = Duration::from_millis(100);
 
 /// Locks a mutex, and still hands it over if a thread panicked holding it.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -40,11 +41,11 @@ impl<T: Clone + PartialEq + Send + 'static> Poll<T> {
         Open: FnOnce() -> Read + Send + 'static,
         Read: FnMut() -> T,
     {
-        let worker = Worker::start(thread, NAP, Latest::default(), move |shift| {
+        let worker = Worker::start(thread, Latest::default(), move |shift| {
             let mut read = open();
             while shift.on_duty() {
                 shift.state().publish(read());
-                shift.nap_until(Instant::now() + every, |_| false);
+                shift.wait(shift.checkpoint(), Some(Instant::now() + every));
             }
         });
         Self { worker }

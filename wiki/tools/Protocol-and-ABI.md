@@ -137,7 +137,7 @@ Every call is a JSON object tagged by `"call"`; every answer is tagged by `"answ
  "header_tab":false,"background":false,
  "shortcuts":[{"id":"pick","title":"Pick","default":"Ctrl+Shift+P"}],
  "settings":[{"key":"loud","title":"Loud","detail":"","kind":{"type":"toggle"},"default":false,"visible":true}],
- "protocol":5}}
+ "protocol":6}}
 ```
 
 ```json
@@ -332,6 +332,7 @@ Views and notices are trees of nodes, each tagged by `"type"`. Fields in bracket
 | `list` | `children` |
 | `adaptive` | `notch`, `island` |
 | `keyed` | `key`, `child` |
+| `swap` | `id`, `key`, `child` (protocol 6) |
 | `pan` | `child`, [`offset`: 0], [`on_pan`], [`on_tap`] |
 | `spacer` | [`size`: null = flexible] |
 | `divider` | |
@@ -398,7 +399,7 @@ The three surface roots:
  "header_tab":false,"background":false,
  "shortcuts":[{"id":"pick","title":"Pick","default":"Ctrl+Shift+P"}],
  "settings":[{"key":"loud","title":"Loud","detail":"","kind":{"type":"toggle"},"default":false,"visible":true}],
- "protocol":5}
+ "protocol":6}
 ```
 
 Setting kinds: `{"type":"toggle"}`, `{"type":"choice","options":[{"value":…,"label":…}]}`, `{"type":"number","min":…,"max":…,"step":…,"unit":…}`, `{"type":"text","placeholder":…,"secret":…}`, `{"type":"folder","placeholder":…}` and `{"type":"data"}`. A text setting's `secret` may be left out, and then reads as `false`. A setting that only shows under another one carries `"shown_when":"save"` (while that toggle is on) or `"shown_when":"source=server"` (while that choice has that value); the field is left out otherwise.
@@ -408,7 +409,11 @@ Setting kinds: `{"type":"toggle"}`, `{"type":"choice","options":[{"value":…,"l
 | Constant | Value | Meaning |
 | --- | --- | --- |
 | `ffi::ABI_VERSION` | 1 | The C table layout and calling convention. Checked when loading a plugin |
-| `protocol::PROTOCOL_VERSION` | 5 | The JSON message format. Version 3 added the `power`, `screen_lock`, `sensors` and `download` events and the `keep_awake` and `mute_microphone` requests. Version 4 added the `pan` and `canvas` nodes, the `pointer` UI value, the `fetch`, `read_file` and `write_file` requests with their `fetched` and `read` replies, `time_zone` in `start` and `background` in the manifest. Version 5 added the `annotate` request, `controls` on a notice and the `notice` surface for `ui` events. `Manifest::new` stamps it into every manifest as `protocol`, and notchbase refuses a plugin built for a newer protocol than it speaks |
+| `protocol::PROTOCOL_VERSION` | 6 | The JSON message format. Version 3 added the `power`, `screen_lock`, `sensors` and `download` events and the `keep_awake` and `mute_microphone` requests. Version 4 added the `pan` and `canvas` nodes, the `pointer` UI value, the `fetch`, `read_file` and `write_file` requests with their `fetched` and `read` replies, `time_zone` in `start` and `background` in the manifest. Version 5 added the `annotate` request, `controls` on a notice and the `notice` surface for `ui` events. Version 6 added the `swap` node. `Manifest::new` stamps it into every manifest as `protocol`, and notchbase refuses a plugin built for a newer protocol than it speaks |
+
+### What version 6 means for older hosts
+
+Version 6 adds one node, `swap`, and changes no message that existed before: a view without one is written field for field as it was, and a host that speaks 6 reads every older tool unchanged, so published tools built with an older SDK keep loading and rendering. An older host can't read a `swap` (it would fail on the whole view, not just the node), so the number moved: a tool built with an SDK that has the node carries `"protocol": 6` whether or not it uses `swap`, and a notchbase that speaks 5 or less refuses it with "it needs a newer notchbase (tool protocol 6)", the same as for 5 below. A tool that wants to stay loadable on those hosts builds against the SDK from before.
 
 ### What version 5 means for older hosts
 

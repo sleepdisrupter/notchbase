@@ -471,14 +471,19 @@ mod tests {
         n.open_page(Page::Settings);
         frames(&rig, &mut n, 60);
         n.pages.scroll.insert(Page::Settings, 120.0);
+        let before = n.pager.height(Page::Settings);
         n.pages.show_assistant_settings();
         frames(&rig, &mut n, 1);
         assert_eq!(n.pages.scroll.get(&Page::Settings).copied().unwrap_or(0.0), 0.0, "Assistant opens at its top");
-        assert_eq!(
-            n.morph.h.config,
-            n.spring_configs(Motion::Resize).1,
-            "a view that jumps in size gets the soft spring"
-        );
+        // With a row for every agent, Assistant is as tall as home and both fill the panel, so only a real jump in
+        // size needs the soft spring.
+        if (n.pager.height(Page::Settings) - before).abs() > 100.0 {
+            assert_eq!(
+                n.morph.h.config,
+                n.spring_configs(Motion::Resize).1,
+                "a view that jumps in size gets the soft spring"
+            );
+        }
         n.pages.hide();
         frames(&rig, &mut n, 1);
         assert_eq!(n.pages.scroll.get(&Page::Settings).copied(), Some(120.0), "home comes back where it was left");

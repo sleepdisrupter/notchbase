@@ -1,5 +1,6 @@
 use egui::vec2;
 
+use crate::bridge::{Page, Tab};
 use crate::notch::Notch;
 use crate::notch::geometry::CANVAS;
 use crate::notch::preview::{Preview, sample_thumbnail};
@@ -15,6 +16,7 @@ const REBINDING: &str = "shortcut";
 const SHELF_FILES: &str = "NOTCHBASE_SHELF_FILES";
 const POINTER: &str = "NOTCHBASE_SNAPSHOT_POINTER";
 const TOOLS: &str = "NOTCHBASE_SNAPSHOT_TOOLS";
+const TABS: &str = "NOTCHBASE_SNAPSHOT_TABS";
 
 impl Rig {
     pub(in crate::notch) fn shoot(&self, n: &mut Notch, keys: &[ShortcutView], frames: usize) -> image::RgbImage {
@@ -43,6 +45,11 @@ fn tools() -> Option<usize> {
     std::env::var(TOOLS).ok()?.trim().parse().ok()
 }
 
+/// How many tabs the header shows, for looking at a crowded row: the core tabs again, each with its own key.
+fn tabs() -> Option<usize> {
+    std::env::var(TABS).ok()?.trim().parse().ok()
+}
+
 fn chosen() -> Vec<String> {
     let names = std::env::var("NOTCHBASE_SNAPSHOT").unwrap_or_else(|_| "expanded,media,playing,copied".into());
     names.split(',').map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty()).collect()
@@ -57,6 +64,12 @@ fn snapshots() {
         let preview = Preview::parse(&name).unwrap_or_else(|| panic!("no preview called {name}"));
         for (style, tag) in [(Style::Notch, "notch"), (Style::Island, "island")] {
             let mut rig = Rig::with_every_tile();
+            if let Some(count) = tabs() {
+                let core = Page::CORE.map(Tab::core);
+                rig.tabs = (0..count)
+                    .map(|i| Tab { key: format!("{}-{i}", core[i % core.len()].key), ..core[i % core.len()].clone() })
+                    .collect();
+            }
             if let Some(count) = tools() {
                 rig.tools.truncate(count);
             }

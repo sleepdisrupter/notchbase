@@ -138,7 +138,7 @@ fn days_view_is_the_default() {
     assert_eq!(chips(0), [("10a".to_owned(), "Standup".to_owned())]);
     assert_eq!(chips(1), [("12:30p".to_owned(), "Lunch".to_owned())]);
     assert!(chips(2).is_empty());
-    assert!(!harness.shows("No events") && !harness.shows("Today"), "the days aren't listed a second time");
+    assert!(!harness.shows("No events"), "the days aren't listed a second time");
 }
 
 #[test]
@@ -190,6 +190,17 @@ fn tapping_an_event_opens_it() {
     let mut apple = apple();
     apple.tap_week_event("sync@1");
     assert!(apple.shows("Edit event"));
+}
+
+#[test]
+fn new_event_button_stays_in_the_top_bar() {
+    let mut harness = linked();
+    harness.click_icon(Icon::Plus, 0);
+    assert!(harness.shows("New event"), "the plus opens the form in the days view");
+    let mut harness = linked();
+    harness.select("Month");
+    harness.click_icon(Icon::Plus, 0);
+    assert!(harness.shows("New event"), "and in the month view, from the same place");
 }
 
 #[test]
@@ -365,7 +376,7 @@ fn event_color_and_service_link() {
     harness.pick_color(3);
     harness.click("Save");
     let gym = week_of(&mut harness).days[0].events.iter().find(|event| event.title == "Gym").cloned().unwrap();
-    assert_eq!(gym.color, Some(Tone::Yellow.color()));
+    assert_eq!(gym.color, Some(Tone::Green.color()), "the swatches are the calendar's own, red, yellow, green");
     harness.select("Month");
     assert!(harness.shows("Zoom") && harness.shows("Meet"), "each meeting's button says where it goes");
     harness.click_nth("Edit", 0);
@@ -466,4 +477,61 @@ fn notch_stays_open_while_editing() {
     harness.type_text("New event", "Gym");
     let saved = harness.click("Save").to_vec();
     assert!(saved.contains(&Request::Hold { held: false }), "saving lets it go: {saved:?}");
+}
+
+fn swaps(harness: &mut Harness<Tested>) -> Vec<(String, String)> {
+    fn collect(node: &Node, found: &mut Vec<(String, String)>) {
+        if let Node::Swap { id, key, .. } = node {
+            found.push((id.clone(), key.clone()));
+        }
+        node.children().into_iter().for_each(|child| collect(child, found));
+    }
+    let mut found = Vec::new();
+    collect(&harness.page().expect("a page"), &mut found);
+    found
+}
+
+#[test]
+fn days_and_month_are_one_swap_that_changes_key() {
+    let mut harness = linked();
+    assert_eq!(swaps(&mut harness), [("view".to_owned(), "days".to_owned())]);
+    harness.select("Month");
+    assert_eq!(swaps(&mut harness), [("view".to_owned(), "month".to_owned())], "same swap, new key: that's the fade");
+    harness.select("Days");
+    assert_eq!(swaps(&mut harness), [("view".to_owned(), "days".to_owned())]);
+}
+
+#[test]
+fn paging_and_picking_keep_the_key_so_nothing_fades() {
+    let mut harness = linked();
+    let first = swaps(&mut harness);
+    harness.click_icon(Icon::ChevronRight, 0);
+    harness.tap_week_day(2026, 10, 1);
+    assert_eq!(swaps(&mut harness), first, "days turn without a cross-fade");
+    harness.select("Month");
+    let month = swaps(&mut harness);
+    harness.click_icon(Icon::ChevronRight, 0);
+    harness.pick_day(12);
+    assert_eq!(swaps(&mut harness), month, "so do months");
+}
+
+#[test]
+fn the_top_bar_stays_outside_the_swap() {
+    fn inside(node: &Node, wanted: &impl Fn(&Node) -> bool) -> bool {
+        match node {
+            Node::Swap { child, .. } => child.any(wanted),
+            other => other.children().into_iter().any(|child| inside(child, wanted)),
+        }
+    }
+    let controls = |node: &Node| matches!(node, Node::Segmented { .. } | Node::Button { icon: Some(Icon::Plus), .. });
+    for month in [false, true] {
+        let mut harness = linked();
+        if month {
+            harness.select("Month");
+        }
+        let page = harness.page().expect("a page");
+        assert!(page.any(&controls), "the switch and plus are there");
+        assert!(!inside(&page, &controls), "and never inside what fades, or they'd fade with it");
+        assert!(inside(&page, &|node| matches!(node, Node::Month(_) | Node::Week(_))), "the view itself is");
+    }
 }

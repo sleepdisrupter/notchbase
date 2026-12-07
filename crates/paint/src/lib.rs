@@ -5,6 +5,7 @@ pub mod canvas;
 pub mod color;
 pub mod controls;
 pub mod erase;
+mod figures;
 pub mod font;
 pub mod glass;
 pub mod glyph;

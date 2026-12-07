@@ -2,7 +2,8 @@ use serde_json::{Value, json};
 
 use super::render::Render;
 use super::{Plan, claude, codex, fingerprint};
-use crate::assistant::prompt::{Offer, PromptKind, Provider, Question};
+use crate::assistant::prompt::{Offer, PromptKind, Question};
+use crate::assistant::provider::Provider;
 use crate::assistant::wire::{Answer, Signal};
 
 const AT: u64 = 1_700_000_000_000;
@@ -323,6 +324,6 @@ fn garbage_payloads_are_ignored() {
     assert!(claude::plan(&json!({ "hook_event_name": "PermissionRequest" }), AT).is_none());
     assert!(codex::plan(&json!("x"), AT).is_none());
     assert!(super::respond(&["claude".into()], &b"{not json"[..], None).is_none());
-    assert!(super::respond(&["gemini".into()], &b"{}"[..], None).is_none());
+    assert!(super::respond(&["nobody".into()], &b"{}"[..], None).is_none());
     assert!(super::respond(&[], &b"{}"[..], None).is_none());
 }

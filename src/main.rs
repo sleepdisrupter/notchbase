@@ -37,6 +37,8 @@ use launch::Launch;
 fn main() {
     match Launch::current() {
         Launch::Hook => std::process::exit(assistant::run_hook_from_args().unwrap_or(0)),
+        Launch::Mcp => std::process::exit(assistant::run_mcp_from_args().unwrap_or(0)),
+        Launch::Statusline => std::process::exit(assistant::run_statusline_from_args().unwrap_or(0)),
         Launch::Installer => std::process::exit(installer::run_from_args().unwrap_or(1)),
         Launch::Probe => std::process::exit(system::permissions::run_probe()),
         Launch::Stray => {}

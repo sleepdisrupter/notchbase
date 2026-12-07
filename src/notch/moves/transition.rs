@@ -216,6 +216,7 @@ impl Notch {
 
     pub fn restyle(&mut self, style: Style, notch_size: Option<Vec2>) -> bool {
         let notch = notch_size.unwrap_or(DEFAULT_NOTCH);
+        self.several_screens.set(None);
         if self.preview.is_some() || (style == self.style && notch == self.notch) {
             return false;
         }

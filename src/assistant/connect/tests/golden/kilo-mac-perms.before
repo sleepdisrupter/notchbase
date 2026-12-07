@@ -1,0 +1,7 @@
+// Kilo
+{
+  "permission": {
+    "bash": "ask" // always ask
+  },
+  "mcp": {}
+}

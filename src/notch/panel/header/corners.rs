@@ -157,7 +157,7 @@ mod tests {
     fn island_row_clears_find() {
         let n = Notch::with_preview(Style::Island, None, None);
         let (header, panel) = (n.header(), n.body_rect(n.expanded_geometry()));
-        assert_eq!(header.find.center(), pos2(184.0, 33.0));
+        assert_eq!(header.find.center(), pos2(184.0, 34.0), "centered in the 48 point header under a 10 point margin");
         assert!(header.bar.left() >= header.find.right() + GEAR_GAP - 1e-3);
         assert!(header.bar.right() <= header.gear.left() - GEAR_GAP + 1e-3);
         assert!((header.bar.center().x - panel.center().x).abs() < 1e-3);

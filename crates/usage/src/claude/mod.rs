@@ -1,5 +1,4 @@
-//! Claude plan usage. The Claude desktop app's history file is read first because it costs nothing, and the usage
-//! endpoint is asked only when that is missing or more than 20 minutes old.
+//! Claude plan usage from status-line events, the desktop cache and the account usage endpoint.
 
 mod api;
 mod credentials;
@@ -7,20 +6,20 @@ mod desktop;
 mod json;
 mod refresh;
 mod response;
-mod rfc3339;
+pub(crate) mod rfc3339;
 mod state;
+mod statusline;
 
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::schedule::{Queue, Request};
 use crate::{Wake, lock};
 use state::{Outcome, Shared};
 
 /// Usage older than this is stale. The app's history isn't used as is, and the card shows the age more plainly.
 pub const USAGE_STALE_AFTER: Duration = Duration::from_secs(20 * 60);
 const REFRESH_EVERY: Duration = Duration::from_secs(3);
-const MANUAL_DEBOUNCE: Duration = Duration::from_secs(2);
 
 /// One usage window: the share used, when it resets, its length in minutes, and whether any of that is guessed.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,21 +47,59 @@ pub enum PlanUsage {
 pub struct Claude {
     shared: Arc<Mutex<Shared>>,
     wake: Wake,
-    last_start: Option<Instant>,
+    queue: Queue,
+    last_poll: Option<Instant>,
     seen_version: u64,
 }
 
 impl Claude {
     pub fn new(wake: Wake) -> Self {
-        Self { shared: Arc::default(), wake, last_start: None, seen_version: 0 }
+        Self { shared: Arc::default(), wake, queue: Queue::default(), last_poll: None, seen_version: 0 }
     }
 
+    /// The dock drives this on visible frames. Stats uses page transitions and turn events.
     pub fn poll(&mut self) {
-        self.start_after(REFRESH_EVERY, false);
+        let now = Instant::now();
+        if self.last_poll.is_none_or(|at| now.duration_since(at) >= REFRESH_EVERY) {
+            self.last_poll = Some(now);
+            self.set_demand(true, false);
+            self.queue.request(Request::Local);
+            self.start();
+        }
+    }
+
+    pub fn set_demand(&mut self, enabled: bool, visible: bool) {
+        if self.queue.set(enabled, visible) {
+            self.start();
+        }
+    }
+
+    pub fn activity(&mut self) {
+        self.queue.request(Request::Activity);
+        self.start();
     }
 
     pub fn force(&mut self) {
-        self.start_after(MANUAL_DEBOUNCE, true);
+        self.queue.request(Request::Manual);
+        self.start();
+    }
+
+    /// Receives the `rate_limits` sent to a configured Claude Code status-line command.
+    pub fn statusline(&self, input: &serde_json::Value, observed_at: SystemTime) -> bool {
+        let Some(usage) = statusline::parse(input, observed_at) else { return false };
+        let mut shared = lock(&self.shared);
+        if shared.statusline_at.is_some_and(|current| current > observed_at) {
+            return false;
+        }
+        shared.statusline_at = Some(observed_at);
+        let version = shared.version;
+        shared.apply(Outcome::Ready(usage), Instant::now());
+        let changed = shared.version != version;
+        drop(shared);
+        if changed {
+            (self.wake)();
+        }
+        true
     }
 
     pub fn busy(&self) -> bool {
@@ -77,39 +114,64 @@ impl Claude {
         })
     }
 
-    fn start_after(&mut self, gap: Duration, manual: bool) {
-        let now = Instant::now();
-        if self.last_start.is_none_or(|at| now.duration_since(at) >= gap) {
-            self.start(now, manual);
-        }
-    }
-
-    fn start(&mut self, now: Instant, manual: bool) {
-        if !lock(&self.shared).begin(manual) {
-            return;
-        }
-        self.last_start = Some(now);
+    fn start(&mut self) {
+        let schedule = Arc::clone(&self.shared);
         let shared = Arc::clone(&self.shared);
         let wake = Arc::clone(&self.wake);
-        let spawned = thread::Builder::new().name("notchbase-claude".into()).spawn(move || {
-            let in_flight = InFlight(shared);
-            refresh::refresh(&in_flight.0, manual);
-            drop(in_flight);
-            wake();
-        });
-        if spawned.is_err() {
-            let mut shared = lock(&self.shared);
-            shared.in_flight = false;
-            shared.apply(Outcome::failed("Couldn't start the usage request"), now);
-        }
+        self.queue.spawn(
+            "notchbase-claude",
+            move |request, now| lock(&schedule).due(request, now),
+            move |request| {
+                lock(&shared).in_flight = true;
+                refresh::refresh(&shared, request);
+                lock(&shared).in_flight = false;
+                wake();
+            },
+        );
     }
 }
 
-/// Clears the in-flight flag when the refresh ends, even if it panics.
-struct InFlight(Arc<Mutex<Shared>>);
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::UNIX_EPOCH;
 
-impl Drop for InFlight {
-    fn drop(&mut self) {
-        lock(&self.0).in_flight = false;
+    use super::*;
+
+    fn push(five_hour: f64, resets_at: u64) -> serde_json::Value {
+        serde_json::json!({"rate_limits": {"five_hour": {"used_percentage": five_hour, "resets_at": resets_at}}})
+    }
+
+    fn at(secs: u64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn a_status_line_push_publishes_at_once_and_wakes_the_page() {
+        let woken = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&woken);
+        let mut claude = Claude::new(Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert_eq!(claude.latest(), None);
+        assert!(claude.statusline(&push(40.0, 5000), at(1000)));
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        let Some(PlanUsage::Ready { five_hour: Some(window), fetched_at, .. }) = claude.latest() else {
+            panic!("the push is on screen")
+        };
+        assert_eq!((window.used, fetched_at), (0.4, at(1000)));
+        assert!(!claude.statusline(&serde_json::json!({"hook_event_name": "Stop"}), at(1001)), "no limits, no change");
+    }
+
+    #[test]
+    fn an_older_push_never_replaces_a_newer_one() {
+        let mut claude = Claude::new(Arc::new(|| {}));
+        assert!(claude.statusline(&push(50.0, 9000), at(2000)));
+        assert!(!claude.statusline(&push(10.0, 9000), at(1500)), "late delivery is dropped");
+        let Some(PlanUsage::Ready { five_hour: Some(window), .. }) = claude.latest() else { panic!() };
+        assert_eq!(window.used, 0.5);
+        assert!(claude.statusline(&push(60.0, 9000), at(2100)));
+        let Some(PlanUsage::Ready { five_hour: Some(window), .. }) = claude.latest() else { panic!() };
+        assert_eq!(window.used, 0.6);
     }
 }

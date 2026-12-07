@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::assistant::endpoint::{self, Endpoint};
-use crate::assistant::prompt::{Prompt, PromptKind, Provider, Reply};
+use crate::assistant::prompt::{Prompt, PromptKind, Reply};
+use crate::assistant::provider::Provider;
 use crate::assistant::wire::{self, Answer, Envelope, Event, Signal};
 use crate::assistant::{hook, timing};
 

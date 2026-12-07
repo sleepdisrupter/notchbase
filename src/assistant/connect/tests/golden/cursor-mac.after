@@ -1,0 +1,15 @@
+{
+    "mcpServers": {
+        "blender": {
+            "command": "uvx",
+            "args": [
+                "blender-mcp"
+            ]
+        },
+        "notchbase": {
+            "type": "stdio",
+            "command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+            "args": ["mcp"]
+        }
+    }
+}

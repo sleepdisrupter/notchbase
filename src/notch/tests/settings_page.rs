@@ -1,5 +1,6 @@
 use egui::{Event, Id, Key, Modifiers, Pos2};
 
+use crate::assistant::Provider;
 use crate::bridge::{Action, Page};
 use crate::notch::Notch;
 
@@ -122,7 +123,7 @@ fn nothing_found_says_so() {
     let rig = Rig::new();
     searching(&rig, "zzzz");
     assert!(!drawn(&rig, tile("Popups")) && !drawn(&rig, Id::new(("notchbase.settings.chip", "Notch"))));
-    assert!(drawn(&rig, Id::new(("notchbase.settings.chip", "All"))));
+    assert!(!drawn(&rig, Id::new(("notchbase.settings.chip", "All"))), "no chips at all when nothing matches");
 }
 
 #[test]
@@ -143,5 +144,62 @@ fn every_group_found_gets_a_chip() {
         assert!(last.y > at(&rig, Id::new(("notchbase.settings.chip", "All"))).y, "the chips go on a second line");
         press(&rig, &mut n, Id::new(("notchbase.settings.chip", "notchbase")));
         assert!(!drawn(&rig, Id::new("notchbase.settings.displays")), "the last chip picks its group too");
+    }
+}
+
+#[test]
+fn each_new_switch_sends_its_action_from_the_search() {
+    let rig = Rig::new();
+    let cases = [
+        ("bluetooth", "notchbase.settings.bluetooth", Action::SetBluetoothIndicator(false)),
+        ("bluetooth", "notchbase.settings.device.battery", Action::SetBluetoothBattery(false)),
+        ("hover", "notchbase.settings.hover", Action::SetOpenOnHover(false)),
+        ("music", "notchbase.settings.music", Action::SetMusicInNotch(false)),
+    ];
+    for (query, id, action) in cases {
+        let mut n = searching(&rig, query);
+        let id = Id::new(id);
+        assert!(drawn(&rig, id), "{query} finds the row {id:?}");
+        let actions = press(&rig, &mut n, id);
+        assert!(actions.contains(&action) && actions.len() <= 2, "{actions:?}");
+    }
+}
+
+#[test]
+fn new_rows_sit_in_their_groups() {
+    let rig = Rig::new();
+    for (tile_title, ids) in [
+        ("Popups", ["notchbase.settings.bluetooth", "notchbase.settings.device.battery"]),
+        ("Notch", ["notchbase.settings.hover", "notchbase.settings.music"]),
+    ] {
+        let mut n = opened(&rig, island());
+        press(&rig, &mut n, tile(tile_title));
+        for id in ids {
+            assert!(drawn(&rig, Id::new(id)), "{tile_title} shows {id}");
+        }
+    }
+}
+
+#[test]
+fn connect_row_is_the_first_thing_in_the_assistant_view() {
+    let rig = Rig::new();
+    let mut n = opened(&rig, island());
+    press(&rig, &mut n, tile("Assistant"));
+    let connect = at(&rig, Id::new("notchbase.settings.connect"));
+    let first_switch = at(&rig, Id::new(("notchbase.settings.agent", Provider::Claude.key())));
+    assert!(connect.y < first_switch.y, "above the switches: {connect:?} {first_switch:?}");
+}
+
+#[test]
+fn searching_for_mcp_opens_the_assistant_view_with_the_row_unfolded() {
+    let rig = Rig::new();
+    for query in ["mcp", "add notchbase", "cursor", "connect"] {
+        let mut n = searching(&rig, query);
+        let found = Id::new("notchbase.settings.connect.found");
+        assert!(drawn(&rig, found), "{query} finds it");
+        press(&rig, &mut n, found);
+        assert!(!drawn(&rig, found) && drawn(&rig, Id::new("notchbase.settings.connect")), "{query} opened Assistant");
+        let first = Id::new(("notchbase.settings.agent", Provider::Claude.key()));
+        assert!(at(&rig, Id::new("notchbase.settings.connect")).y < at(&rig, first).y);
     }
 }

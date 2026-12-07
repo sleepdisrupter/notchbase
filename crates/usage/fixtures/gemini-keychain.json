@@ -1,0 +1,10 @@
+{
+  "serverName": "main-account",
+  "token": {
+    "accessToken": "ya29.fixture-keychain",
+    "refreshToken": "1//fixture-keychain-refresh",
+    "tokenType": "Bearer",
+    "expiresAt": 1796000000000
+  },
+  "updatedAt": 1795990000000
+}

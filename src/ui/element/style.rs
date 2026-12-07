@@ -35,8 +35,8 @@ pub fn text_font(style: TextStyle) -> FontId {
         TextStyle::Section => font::section(),
         TextStyle::Caption => font::caption(),
         TextStyle::Value => font::value(),
-        TextStyle::Display => font::mono(18.0),
-        TextStyle::Hero => font::regular(30.0),
+        TextStyle::Display => font::figures(18.0),
+        TextStyle::Hero => font::figures(30.0),
     }
 }
 
@@ -108,6 +108,30 @@ pub fn glyph(icon: Icon) -> Glyph {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_never_use_the_monospace_face() {
+        let styles = [
+            TextStyle::Title,
+            TextStyle::Headline,
+            TextStyle::Body,
+            TextStyle::Callout,
+            TextStyle::Subheadline,
+            TextStyle::Section,
+            TextStyle::Caption,
+            TextStyle::Value,
+            TextStyle::Display,
+            TextStyle::Hero,
+        ];
+        for style in styles {
+            assert_ne!(text_font(style).family, egui::FontFamily::Monospace, "{style:?}");
+        }
+        // The styles a countdown or a reading is set in keep their digits one width, so they don't jitter.
+        for style in [TextStyle::Value, TextStyle::Display, TextStyle::Hero] {
+            assert!(font::is_figures(&text_font(style)), "{style:?}");
+        }
+        assert_eq!(text_font(TextStyle::Display).size, 18.0);
+    }
 
     #[test]
     fn notch_and_tools_share_a_palette() {

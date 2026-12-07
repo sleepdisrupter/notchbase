@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "notchbase": {
+      "command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+      "args": ["mcp"],
+      "timeout": 3600,
+      "alwaysAllow": ["notch_notify", "notch_progress", "notch_done", "notch_ask"]
+    }
+  }
+}

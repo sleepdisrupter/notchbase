@@ -48,18 +48,23 @@ This makes previews safe to run next to your real notchbase.
 | `peek` | the hover peek |
 | `expanded` (also `tools`) | the open panel on the start page (Tools by default): the icons alone, with the card put away |
 | `media` | the open panel on the Media page with a sample song and the folded volume row under it: the Output slider and the chevron |
-| `media-quiet` (or `nothing-playing`) | the open panel on the Media page with no song: the one-row "Nothing Playing" and the folded volume row |
+| `media-quiet` (or `nothing-playing`) | the open panel on the Media page with no song: the one-row "Nothing playing" and the folded volume row |
 | `media-mixer` (or `media-expanded`) | the Media page with a sample song and the chevron open: the volume row, then the Output picker, Input and Apps |
 | `sound` | the open panel on the Sound page: the mixer alone, even without a Sound tab |
 | `stats` | the open panel on the Stats page, with a sample two minutes on the temperature card (warming up, throttled twice) and a sample week under the usage card that never hit the limit (the gauges and the usage card itself show your real numbers) |
 | `stats-apps` (or `apps`) | the Stats page with the CPU gauge chosen and a sample list of six apps under the gauges (monograms instead of icons, Finder without an x) |
 | `stats-disk` (or `storage`) | the Stats page with the Disk gauge chosen and a sample storage view: seven parts with a few items each on a 494 GB disk |
 | `stats-history` (or `usage-history`) | the Stats page with a heavier sample week: two days at 100%, one day without samples, "Hit the limit 2 days" |
+| `stats-usage` (or `usage`) | the Stats page with one plan usage card: Claude at 34% for the session and 58% for the week (headless snapshots only: a running notchbase shows your real cards) |
+| `stats-usage-many` (or `usage-many`) | four cards in different states: Claude close to its limit, ChatGPT with numbers 25 minutes old ("Updated 25m ago"), Gemini with five models (the four fullest and "and 1 more") and Copilot over its monthly allowance (headless snapshots only) |
+| `stats-usage-states` (or `usage-states`) | four cards without numbers: Claude loading, ChatGPT signed out, Gemini asking to open its CLI, Copilot unreachable with the note that its source is unofficial (headless snapshots only) |
 | `shelf` | the open panel on the Shelf page |
 | `settings` | the open panel on the Settings page: the search field and the tiles |
 | `settings-search` (or `search-settings`) | the open panel on the Settings page searching for "screen": the chips and the results, each with where it lives and the match lit |
 | `notifications` (or `update`) | the open panel on the Notifications page with one sample unread update, "notchbase 0.5.0 is available" with **Update Now**, and the blue dot on the gear |
 | `assistant-settings` (or `assistant`) | the open panel on the Settings page's Assistant view: the Claude / ChatGPT / Off choice and the two switches |
+| `assistant-connect` (or `connect`) | the same view with **Add notchbase to your AIs** unfolded over made-up AI clients in every state: added, not added, an old path, a settings file that can't be read, a name taken by another server, and one that isn't installed (so isn't listed). The page never reads this computer's clients (headless snapshots only) |
+| `assistant-connect-folded` (or `connect-folded`) | the same, folded: the one row with its count and **Add to all** at the end of the view |
 | `catalog` (or `installed-tools`) | the open panel on the Settings page's Tools view: folders, the installed tools and their switches |
 | `playing` (or `music`) | a sample song ("Neon Tides" by Harbor Lights) revealed at rest, dancing |
 | `docked` | the sample song hugging the top edge |
@@ -91,6 +96,10 @@ This makes previews safe to run next to your real notchbase.
 | `agents-waiting` | the Agents page with one run waiting on "Run this command?": the yellow dot on the Agents tab, and the Open pill left of the row's chevron |
 | `agents-many` (or `agents-overflow`) | the Agents page with three running sessions and eight recent turns, taller than the panel: it scrolls, the bottom edge fades into the panel and the scrollbar shows in the right-hand padding |
 | `agents-empty` | the Agents page with nothing running and nothing recent |
+| `agents-mixed` (or `agents-all`) | the Agents page with a run from every agent the app knows, the ones that need you first |
+| `beads` | the closed notch with four agents: one needing you, two working and one just finished, a bead each |
+| `beads-many` (or `beads-overflow`) | seven agents at once: four beads and a count |
+| `beads-done` | one agent just finished: its bead is jade and fades |
 | `shelf-convert` (or `convert`) | the Shelf page with the Convert row open: the formats for the files on the shelf, each an icon over its name, and the x. The shelf needs files of one kind, so set `NOTCHBASE_SHELF_FILES` as for `shelf` |
 | `shelf-airdrop` (or `airdrop`) | the Shelf page with the first three items selected, folders included. On a Mac the row ends with the AirDrop button; Windows has no AirDrop, so there is none (with files on the shelf, as above) |
 | `video-drop` | the notch offering to take a YouTube tab: **Video** (aimed at) and **Audio**, side by side |

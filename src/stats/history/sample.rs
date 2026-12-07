@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn corrupt_lines_are_rejected() {
         let lines =
-            ["", "{", "null", r#"{"at_ms":5,"provider":"gemini"}"#, r#"{"at_ms":-1,"provider":"claude"}"#, "\u{1}"];
+            ["", "{", "null", r#"{"at_ms":5,"provider":"nobody"}"#, r#"{"at_ms":-1,"provider":"claude"}"#, "\u{1}"];
         for line in lines {
             assert_eq!(Sample::parse(line), None, "{line:?}");
         }

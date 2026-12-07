@@ -1,6 +1,6 @@
 //! The button row under the tiles: what you can do with the selection, the formats to convert to, and AirDrop.
 
-use egui::{Align2, Color32, Id, Rect, Sense, pos2, vec2};
+use egui::{Align2, Id, Rect, Sense, pos2, vec2};
 
 use super::{Feed, ShelfPage, busy};
 use crate::bridge::Action;
@@ -107,13 +107,14 @@ impl Buttons<'_> {
         let response = self.live.then(|| self.ui.interact(rect, id, Sense::click()));
         let hovered = response.as_ref().is_some_and(|r| r.hovered());
         let down = response.as_ref().is_some_and(|r| r.is_pointer_button_down_on());
+        let pressed = controls::animate(self.ui, id.with("down"), down);
         let hover = controls::animate(self.ui, id.with("hover"), hovered);
         let center = rect.center();
         let mark = self.canvas.mark();
         if face.is_flat() {
             self.canvas.rect(rect, RADIUS, white(FLAT_WASH * hover));
         } else {
-            let drawn = if down { rect.shrink(PRESS_INSET) } else { rect };
+            let drawn = rect.shrink(PRESS_INSET * pressed);
             glass::paint(self.canvas, drawn, RADIUS, Glass::lerp(Glass::CONTROL, Glass::TILE_HOVER, hover));
         }
         match face {
@@ -123,7 +124,7 @@ impl Buttons<'_> {
                 self.canvas.text(at, Align2::CENTER_CENTER, title, font::subheadline(), secondary_label());
             }
             Face::Format(glyph, title) => {
-                let lit = color::mix(white(FLAT_GLYPH), Color32::WHITE, hover);
+                let lit = color::mix(white(FLAT_GLYPH), color::PEARL, hover);
                 glyph::paint(self.canvas, glyph, pos2(center.x, rect.top() + GLYPH_Y), GLYPH, lit);
                 let at = pos2(center.x, rect.bottom() - TITLE_BELOW);
                 let tint = color::mix(secondary_label(), label(), hover);
@@ -139,8 +140,8 @@ impl Buttons<'_> {
                 );
             }
         }
-        if face.is_flat() && down {
-            let press = scale_about(center, FLAT_PRESSED);
+        if face.is_flat() && pressed > 0.001 {
+            let press = scale_about(center, lerp(1.0, FLAT_PRESSED, pressed));
             for shape in self.canvas.since(mark) {
                 shape.transform(press);
             }

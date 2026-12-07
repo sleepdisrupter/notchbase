@@ -1,0 +1,9 @@
+# My Codex setup
+model = "gpt-5.5"  # the big one
+approval_policy = "on-request"
+
+[mcp_servers.docs]
+url = "https://example.com/mcp"
+
+[projects."/Users/test/code"]
+trust_level = "trusted"

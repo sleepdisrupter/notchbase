@@ -2,13 +2,13 @@
 
 use std::time::Instant;
 
-use egui::{Align2, Color32, Pos2, Rect, Shape, Stroke, pos2};
+use egui::{Align2, Color32, Id, Pos2, Rect, Shape, Stroke, pos2};
 
-use crate::notch::Notch;
 use crate::notch::geometry::Geometry;
+use crate::notch::{Notch, crossfade};
 use crate::platform::Style;
 use crate::system::bluetooth::{Change, Device, DeviceKind};
-use crate::ui::canvas::Canvas;
+use crate::ui::canvas::{Canvas, fade};
 use crate::ui::color::{self, label, secondary_label, white};
 use crate::ui::glyph::{self, Glyph};
 use crate::ui::{controls, font};
@@ -57,7 +57,7 @@ impl Notch {
     }
 
     fn refresh_device(&mut self, device: &Device) {
-        if !self.activity.is_live() {
+        if !self.activity.is_live() || !crate::config::current().bluetooth.battery {
             return;
         }
         if let Some(ActivityKind::Device(notice)) = &mut self.activity.kind
@@ -103,16 +103,50 @@ impl Notch {
     }
 }
 
+/// What the trailing slot says. When the battery turns up late, the word it replaces fades out as the ring in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Status {
+    Connected,
+    Disconnected,
+    Battery,
+}
+
+impl Status {
+    fn of(notice: &DeviceNotice) -> Self {
+        match (notice.connected, notice.device.battery) {
+            (true, Some(_)) => Self::Battery,
+            (true, None) => Self::Connected,
+            (false, _) => Self::Disconnected,
+        }
+    }
+}
+
 fn paint_status(canvas: &mut Canvas, trailing: Pos2, notice: &DeviceNotice, worded: bool) -> Rect {
-    match (notice.connected, notice.device.battery) {
-        (true, Some(level)) => paint_battery(canvas, trailing, level),
-        (connected, _) if worded => {
-            let word = if connected { CONNECTED } else { DISCONNECTED };
+    let id = Id::new(("notchbase.device.status", notice.device.id.as_str()));
+    let state = Status::of(notice);
+    let swapped = crossfade::swap(canvas.painter().ctx(), id, &state);
+    if let Some((old, shown)) = swapped.leaving {
+        let mark = canvas.mark();
+        paint_state(canvas, trailing, notice, old, worded);
+        canvas.since(mark).iter_mut().for_each(|shape| fade(shape, shown));
+    }
+    let mark = canvas.mark();
+    let area = paint_state(canvas, trailing, notice, state, worded);
+    canvas.since(mark).iter_mut().for_each(|shape| fade(shape, swapped.incoming));
+    area
+}
+
+fn paint_state(canvas: &mut Canvas, trailing: Pos2, notice: &DeviceNotice, state: Status, worded: bool) -> Rect {
+    match (state, notice.device.battery) {
+        (Status::Battery, Some(level)) => paint_battery(canvas, trailing, level),
+        (Status::Battery, None) => Rect::from_center_size(trailing, egui::Vec2::ZERO),
+        (state, _) if worded => {
+            let word = if state == Status::Connected { CONNECTED } else { DISCONNECTED };
             canvas.text(trailing, Align2::RIGHT_CENTER, word, font::callout(), secondary_label())
         }
-        (connected, _) => {
+        (state, _) => {
             let at = trailing - egui::vec2(GLYPH * 0.5, 0.0);
-            let tint = if connected { color::BLUE } else { secondary_label() };
+            let tint = if state == Status::Connected { color::BLUE } else { secondary_label() };
             glyph::paint(canvas, Glyph::Bluetooth, at, GLYPH * 0.9, tint);
             Rect::from_center_size(at, egui::Vec2::splat(GLYPH))
         }
@@ -134,7 +168,7 @@ fn paint_battery(canvas: &mut Canvas, trailing: Pos2, level: u8) -> Rect {
     canvas.add(Shape::line(arc, Stroke::new(RING_W, battery_color(level))));
     let percent = format!("{level}%");
     let text_at = pos2(center.x - RING - 6.0, center.y);
-    let text = canvas.text(text_at, Align2::RIGHT_CENTER, percent, font::mono(12.0), secondary_label());
+    let text = canvas.text(text_at, Align2::RIGHT_CENTER, percent, font::figures(12.0), secondary_label());
     text.union(Rect::from_center_size(center, egui::Vec2::splat(RING * 2.0)))
 }
 
@@ -187,6 +221,50 @@ mod tests {
         n.show_device(&Change::Updated(other));
         let Some(ActivityKind::Device(notice)) = &n.activity.kind else { panic!("a device notice") };
         assert_eq!(notice.device.battery, Some(64), "another device's battery leaves this one alone");
+    }
+
+    #[test]
+    fn late_battery_stays_hidden_when_the_setting_is_off() {
+        let mut config = crate::config::Config::default();
+        config.bluetooth.battery = false;
+        crate::config::publish(config);
+        let mut n = island();
+        n.show_device(&Change::Connected(airpods(Some(80))));
+        n.show_device(&Change::Updated(airpods(Some(64))));
+        let Some(ActivityKind::Device(notice)) = &n.activity.kind else { panic!("a device notice") };
+        assert_eq!(notice.device.battery, None, "neither on connecting nor when it arrives late");
+        crate::config::publish(crate::config::Config::default());
+    }
+
+    #[test]
+    fn late_battery_fades_in_over_the_word() {
+        let ctx = egui::Context::default();
+        crate::ui::font::install(&ctx);
+        let drawn = |time: f64, battery: Option<u8>| {
+            let notice = DeviceNotice { device: airpods(battery), connected: true };
+            let mut words = Vec::new();
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut canvas = Canvas::new(ui.painter());
+                paint_status(&mut canvas, pos2(200.0, 10.0), &notice, true);
+                for shape in &canvas.shapes {
+                    if let Shape::Text(text) = shape {
+                        let alpha = f32::from(text.galley.job.sections[0].format.color.a()) * text.opacity_factor;
+                        words.push((text.galley.text().to_owned(), alpha.round() as u8));
+                    }
+                }
+            });
+            output.textures_delta.clear();
+            words
+        };
+        assert_eq!(drawn(1.0, None).iter().map(|(word, _)| word.as_str()).collect::<Vec<_>>(), [CONNECTED]);
+        let change = drawn(1.02, Some(64));
+        let alpha = |words: &[(String, u8)], text: &str| words.iter().find(|(word, _)| word == text).map(|w| w.1);
+        assert!(alpha(&change, CONNECTED) >= Some(100), "the word is still there as the battery arrives: {change:?}");
+        assert!(alpha(&change, "64%") < Some(20), "and the percentage is not yet: {change:?}");
+        let later = drawn(1.5, Some(64));
+        assert_eq!(later.len(), 1, "{later:?}");
+        assert!(later[0].1 > 100);
     }
 
     #[test]

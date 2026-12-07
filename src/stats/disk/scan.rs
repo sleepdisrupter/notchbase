@@ -1,5 +1,5 @@
-//! Measures one root. Sizes are allocated blocks, and the walk never follows links, leaves its volume or fetches
-//! iCloud files. Build folders and machines go to their own part wherever they sit.
+//! Measures one root. Sizes are allocated blocks (rounded-up clusters on Windows), and the walk never follows links,
+//! leaves its volume or fetches iCloud or OneDrive files. Build folders and machines go to their own part wherever they sit.
 
 use std::fs::{self, DirEntry, Metadata};
 use std::path::Path;
@@ -35,6 +35,8 @@ pub(crate) const PACKAGES: [&str; 16] = [
 const MACHINE_FOLDERS: [&str; 3] = ["pvm", "utm", "vmwarevm"];
 const MACHINE_FILES: [&str; 5] = ["vdi", "vmdk", "qcow2", "hdd", "vhdx"];
 const CACHE: &str = " cache";
+#[cfg(any(windows, test))]
+const CLUSTER: u64 = 4096;
 
 #[derive(Default)]
 pub(super) struct Tally {
@@ -233,6 +235,7 @@ pub(super) fn load_icons(storage: &mut Storage) {
     }
 }
 
+/// Only macOS has icons for the apps in a folder; on Windows an app is a folder in Program Files with no one icon.
 #[cfg(not(target_os = "macos"))]
 pub(super) fn load_icons(_storage: &mut Storage) {}
 
@@ -242,9 +245,31 @@ fn on_disk(meta: &Metadata) -> u64 {
     meta.blocks() * 512
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn on_disk(meta: &Metadata) -> u64 {
+    use std::os::windows::fs::MetadataExt as _;
+    windows_on_disk(meta.len(), meta.file_attributes())
+}
+
+#[cfg(not(any(unix, windows)))]
 fn on_disk(meta: &Metadata) -> u64 {
     meta.len()
+}
+
+/// Windows has no cheap block count, so a file takes its length rounded up to a 4 KB cluster. A OneDrive file that
+/// isn't downloaded takes nothing.
+#[cfg(any(windows, test))]
+fn windows_on_disk(len: u64, attributes: u32) -> u64 {
+    if windows_unfetched(attributes) { 0 } else { len.div_ceil(CLUSTER) * CLUSTER }
+}
+
+/// Files and folders that only exist in the cloud: reading them would download them.
+#[cfg(any(windows, test))]
+fn windows_unfetched(attributes: u32) -> bool {
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    attributes & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
 }
 
 #[cfg(unix)]
@@ -253,6 +278,8 @@ fn device(meta: &Metadata) -> u64 {
     meta.dev()
 }
 
+/// Windows reports no device per file. A mount point is a reparse point, which counts as a link and isn't followed,
+/// so the walk can't leave its volume anyway.
 #[cfg(not(unix))]
 fn device(_meta: &Metadata) -> u64 {
     0
@@ -266,7 +293,13 @@ fn skipped(meta: &Metadata) -> bool {
     meta.st_flags() & DATALESS != 0
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn skipped(meta: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    windows_unfetched(meta.file_attributes())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn skipped(_meta: &Metadata) -> bool {
     false
 }
@@ -277,7 +310,14 @@ pub(super) fn be_gentle() {
     unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) };
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Background mode: low CPU and disk priority for this thread, so a scan never competes with what you're doing.
+#[cfg(windows)]
+pub(super) fn be_gentle() {
+    use ::windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(super) fn be_gentle() {}
 
 #[cfg(test)]
@@ -307,6 +347,17 @@ mod tests {
 
     fn names(storage: &Storage, part: Part) -> Vec<String> {
         storage.part(part).map(|usage| usage.items.iter().map(|item| item.name.clone()).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn cloud_files_take_no_room_and_others_whole_clusters() {
+        assert_eq!(windows_on_disk(1, 0x20), CLUSTER);
+        assert_eq!(windows_on_disk(CLUSTER, 0x20), CLUSTER);
+        assert_eq!(windows_on_disk(CLUSTER + 1, 0x20), 2 * CLUSTER);
+        assert_eq!(windows_on_disk(0, 0x10), 0, "a folder's own length is nothing");
+        assert_eq!(windows_on_disk(9_000_000, 0x40_0000 | 0x20), 0, "RECALL_ON_DATA_ACCESS: not downloaded");
+        assert!(windows_unfetched(0x4_0000) && windows_unfetched(0x1000));
+        assert!(!windows_unfetched(0x20 | 0x2 | 0x10));
     }
 
     #[cfg(unix)]

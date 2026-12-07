@@ -33,7 +33,7 @@ pub(super) fn row(buttons: &mut Buttons, row: Rect, busy: &Busy, ring: f32, item
     let response =
         buttons.live.then(|| buttons.ui.interact(cancel.expand2(egui::vec2(CANCEL_SLOP, 0.0)), id, Sense::click()));
     let hover = controls::animate(buttons.ui, id.with("hover"), response.as_ref().is_some_and(|r| r.hovered()));
-    let tint = color::mix(label(), egui::Color32::WHITE, hover);
+    let tint = color::mix(label(), color::PEARL, hover);
     buttons.canvas.text(pos2(row.right(), cy), Align2::RIGHT_CENTER, CANCEL, font::headline(), tint);
     if response.is_some_and(|r| r.clicked()) {
         actions.push(Action::ShelfCancel);

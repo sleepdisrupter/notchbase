@@ -1,0 +1,26 @@
+# My Codex setup
+model = "gpt-5.5"  # the big one
+approval_policy = "on-request"
+
+[mcp_servers.docs]
+url = "https://example.com/mcp"
+
+[mcp_servers.notchbase]
+command = 'C:\Users\Test User\AppData\Local\Programs\notchbase\notchbase.exe'
+args = ["mcp"]
+tool_timeout_sec = 3600
+
+[mcp_servers.notchbase.tools.notch_notify]
+approval_mode = "approve"
+
+[mcp_servers.notchbase.tools.notch_progress]
+approval_mode = "approve"
+
+[mcp_servers.notchbase.tools.notch_done]
+approval_mode = "approve"
+
+[mcp_servers.notchbase.tools.notch_ask]
+approval_mode = "approve"
+
+[projects."/Users/test/code"]
+trust_level = "trusted"

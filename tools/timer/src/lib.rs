@@ -188,10 +188,13 @@ fn footnote(words: String) -> Element<Msg> {
 }
 
 fn done(length: Length) -> Notice {
-    let words: Element<()> =
+    // The notch's wing is only as tall as the camera housing, so there it says just the one line; the island has
+    // room for how long the timer was.
+    let two: Element<()> =
         notchbase_sdk::column![text("Time's up").callout(), text(length.words()).caption().secondary()]
             .spacing(1.0)
             .into();
+    let words = adaptive(text("Time's up").callout(), two);
     // Shakes and sounds until Stop, a click on the notch, or a new timer.
     Notice::new(badge(Icon::Timer, Tone::Orange, BADGE), words).alarm().size(NoticeSize::Large)
 }

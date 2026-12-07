@@ -1,4 +1,5 @@
-//! Other systems have no brightness control here.
+//! No brightness control here: Windows only listens for changes (`changes.rs`), and Windows already handles its own
+//! keys, so nothing here reads or sets a level.
 
 pub struct Display;
 

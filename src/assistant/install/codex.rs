@@ -3,10 +3,13 @@
 
 use serde_json::{Value, json};
 
+use super::Setup;
 use super::exe;
-use super::hooks::Spec;
-use crate::assistant::prompt::Provider;
+use super::hooks::{Group, Spec};
+use crate::assistant::provider::Provider;
 use crate::assistant::timing;
+
+pub(in crate::assistant) const SETUP: Setup = Setup::new("CODEX_HOME", ".codex", "hooks.json", spec);
 
 const TAIL: &str = "hook codex";
 const WAITING: &str = "Waiting for notchbase";
@@ -30,17 +33,17 @@ pub(super) fn spec_for(exe: &str, windows: bool) -> Spec {
     let quick = json!({ "type": "command", "command": command });
     let matching = |matcher: &str, handler: &Value| json!({ "matcher": matcher, "hooks": [handler] });
     let always = |handler: &Value| json!({ "hooks": [handler] });
-    Spec {
-        groups: vec![
-            ("PermissionRequest", matching("*", &blocking)),
-            ("PreToolUse", matching(QUESTION_MATCHER, &question)),
-            ("PostToolUse", matching("*", &background)),
-            ("UserPromptSubmit", always(&background)),
-            ("Stop", always(&background)),
-            ("SessionEnd", always(&quick)),
+    Spec::new(
+        vec![
+            Group::answering("PermissionRequest", matching("*", &blocking)),
+            Group::answering("PreToolUse", matching(QUESTION_MATCHER, &question)),
+            Group::progress("PostToolUse", matching("*", &background)),
+            Group::progress("UserPromptSubmit", always(&background)),
+            Group::progress("Stop", always(&background)),
+            Group::progress("SessionEnd", always(&quick)),
         ],
         ours,
-    }
+    )
 }
 
 pub(super) fn ours(handler: &Value) -> bool {

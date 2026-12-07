@@ -153,6 +153,18 @@ fn ring(runtime: &mut Runtime<Tested>) -> HandlerId {
 }
 
 #[test]
+fn ringing_wing_is_one_line_on_the_notch_and_two_on_the_island() {
+    let mut runtime = started();
+    press(&mut runtime, "Start");
+    let requests = tick(&mut runtime, START + 5 * MINUTE);
+    let Some(Request::Notice { notice }) = requests.first() else { panic!("{requests:?}") };
+    let Node::Adaptive { notch, island } = &notice.trailing else { panic!("{:?}", notice.trailing) };
+    assert!(matches!(&**notch, Node::Text(words) if words.text == "Time's up"), "{notch:?}");
+    let Node::Column { children, .. } = &**island else { panic!("{island:?}") };
+    assert_eq!(children.len(), 2, "the island also says how long the timer was");
+}
+
+#[test]
 fn alarm_rings_until_stopped() {
     let mut runtime = started();
     let stop = ring(&mut runtime);
@@ -267,4 +279,55 @@ fn running_timer_survives_restart() {
     at(START + MINUTE);
     assert_eq!(countdown(&runtime), Countdown::Running { start: START, end: START + 5 * MINUTE });
     assert_eq!(countdown(&runtime).left(START + MINUTE), 4 * MINUTE);
+}
+
+fn swaps(runtime: &mut Runtime<Tested>) -> Vec<(String, String)> {
+    fn collect(node: &Node, found: &mut Vec<(String, String)>) {
+        if let Node::Swap { id, key, .. } = node {
+            found.push((id.clone(), key.clone()));
+        }
+        node.children().into_iter().for_each(|child| collect(child, found));
+    }
+    let mut found = Vec::new();
+    collect(&page_of(runtime), &mut found);
+    found
+}
+
+fn looks(face: &str, action: &str) -> Vec<(String, String)> {
+    [("face", face), ("action", action)].map(|(id, key)| (id.to_owned(), key.to_owned())).to_vec()
+}
+
+#[test]
+fn wheels_dial_and_buttons_each_have_a_key() {
+    let mut runtime = started();
+    assert_eq!(swaps(&mut runtime), looks("idle", "start"));
+    press(&mut runtime, "Start");
+    assert_eq!(swaps(&mut runtime), looks("dial", "pause"), "starting swaps the wheels for the dial");
+    at(START + MINUTE);
+    press(&mut runtime, "Pause");
+    assert_eq!(swaps(&mut runtime), looks("dial", "resume"), "pausing only swaps the button, the dial stays");
+    press(&mut runtime, "Resume");
+    assert_eq!(swaps(&mut runtime), looks("dial", "pause"));
+    press(&mut runtime, "Cancel");
+    assert_eq!(swaps(&mut runtime), looks("idle", "start"), "and cancelling brings the wheels back");
+}
+
+#[test]
+fn the_dial_keeps_its_key_while_it_counts() {
+    let mut runtime = started();
+    press(&mut runtime, "Start");
+    let running = swaps(&mut runtime);
+    tick(&mut runtime, START + MINUTE);
+    tick(&mut runtime, START + 2 * MINUTE);
+    assert_eq!(swaps(&mut runtime), running, "a ticking timer doesn't cross-fade every second");
+}
+
+#[test]
+fn only_the_buttons_beside_the_swaps_stay_put() {
+    let mut runtime = started();
+    let page = page_of(&mut runtime);
+    let Node::Row { children, .. } = &page else { panic!("{page:?}") };
+    assert!(matches!(&children[0], Node::RoundButton { label, .. } if label == "Cancel"), "Cancel isn't swapped");
+    assert!(matches!(&children[2], Node::Swap { id, .. } if id == "face"));
+    assert!(matches!(&children[4], Node::Swap { id, .. } if id == "action"));
 }

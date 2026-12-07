@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use objc2::AnyThread;
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyClass, ProtocolObject};
+use objc2::{AnyThread, msg_send, sel};
 use objc2_av_foundation::{AVFileTypeQuickTimeMovie, AVVideoCodecTypeH264};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_media::CMTime;
@@ -24,9 +24,29 @@ const QUEUE_DEPTH: isize = 6;
 const SAMPLE_RATE: isize = 48_000;
 const CHANNELS: isize = 2;
 const DISPLAY_GONE: &str = "That display is no longer connected";
+const REQUIRES_MACOS_15: &str = "Record Screen needs macOS 15 or later";
 
-pub(super) fn build(content: &SCShareableContent, job: &Job, shared: &Arc<Shared>) -> Result<Capture, String> {
-    let wanted = job.region.display.id;
+fn recording_classes() -> Result<(&'static AnyClass, &'static AnyClass), String> {
+    let classes = AnyClass::get(c"SCRecordingOutput").zip(AnyClass::get(c"SCRecordingOutputConfiguration"));
+    classes
+        .filter(|_| {
+            AnyClass::get(c"SCStream").is_some_and(|class| class.responds_to(sel!(addRecordingOutput:error:)))
+                && AnyClass::get(c"SCStreamConfiguration").is_some_and(|class| {
+                    class.responds_to(sel!(setCaptureMicrophone:))
+                        && class.responds_to(sel!(setMicrophoneCaptureDeviceID:))
+                })
+        })
+        .ok_or_else(|| REQUIRES_MACOS_15.into())
+}
+
+pub(in crate::record) fn available() -> Result<(), String> {
+    recording_classes().map(|_| ())
+}
+
+pub(in crate::record) fn display_filter(
+    content: &SCShareableContent,
+    wanted: u32,
+) -> Result<(Retained<SCDisplay>, Retained<SCContentFilter>), String> {
     let display = unsafe { content.displays() }
         .iter()
         .find(|display| unsafe { display.displayID() } == wanted)
@@ -42,6 +62,12 @@ pub(super) fn build(content: &SCShareableContent, job: &Job, shared: &Arc<Shared
             &NSArray::new(),
         )
     };
+    Ok((display, filter))
+}
+
+pub(super) fn build(content: &SCShareableContent, job: &Job, shared: &Arc<Shared>) -> Result<Capture, String> {
+    let (output_class, configuration_class) = recording_classes()?;
+    let (display, filter) = display_filter(content, job.region.display.id)?;
     let delegate = Delegate::new(shared.clone());
     let stream = unsafe {
         SCStream::initWithFilter_configuration_delegate(
@@ -51,13 +77,12 @@ pub(super) fn build(content: &SCShareableContent, job: &Job, shared: &Arc<Shared
             Some(ProtocolObject::from_ref(&*delegate)),
         )
     };
-    let output = unsafe {
-        SCRecordingOutput::initWithConfiguration_delegate(
-            SCRecordingOutput::alloc(),
-            &output_configuration(job),
-            ProtocolObject::from_ref(&*delegate),
-        )
+    let config = output_configuration(configuration_class, job);
+    let output: Option<Retained<SCRecordingOutput>> = unsafe {
+        let allocated: objc2::rc::Allocated<SCRecordingOutput> = msg_send![output_class, alloc];
+        msg_send![allocated, initWithConfiguration: &*config, delegate: &*delegate]
     };
+    let output = output.ok_or("Couldn't create the recording output")?;
     unsafe { stream.addRecordingOutput_error(&output) }.map_err(|error| describe(&error))?;
     Ok(Capture { stream, _output: output, _delegate: delegate })
 }
@@ -96,8 +121,8 @@ fn configuration(job: &Job, display: &SCDisplay) -> Retained<SCStreamConfigurati
     config
 }
 
-fn output_configuration(job: &Job) -> Retained<SCRecordingOutputConfiguration> {
-    let config = unsafe { SCRecordingOutputConfiguration::new() };
+fn output_configuration(class: &AnyClass, job: &Job) -> Retained<SCRecordingOutputConfiguration> {
+    let config: Retained<SCRecordingOutputConfiguration> = unsafe { msg_send![class, new] };
     let url = NSURL::fileURLWithPath(&NSString::from_str(&job.path.to_string_lossy()));
     unsafe {
         config.setOutputURL(&url);

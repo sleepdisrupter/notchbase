@@ -9,7 +9,7 @@ use super::style::{glyph, rgba};
 use crate::ui::canvas::fade;
 use crate::ui::glass::{self, Glass};
 use crate::ui::shape::{self, Blob};
-use crate::ui::{font, glyph as glyphs, scroll};
+use crate::ui::{controls, font, glyph as glyphs, scroll};
 
 const ROUND_STEPS: usize = 48;
 const FULL_UV: Rect = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
@@ -121,6 +121,7 @@ fn draw(scene: &mut Scene, shape: &Shape, view: View) {
             glyphs::paint(scene.canvas, glyph(*icon), view.point(*center), size * view.scale, rgba(*color));
         }
         Shape::Run { at, parts, gap, anchor } => {
+            let parts: Vec<Shape> = parts.iter().map(|part| fitted(scene, part, view)).collect();
             let sizes: Vec<Vec2> = parts.iter().map(|part| extent(scene, part, view)).collect();
             let shown = sizes.iter().filter(|size| size.x > 0.0).count().saturating_sub(1) as f32;
             let whole = vec2(
@@ -179,6 +180,19 @@ fn extent(scene: &Scene, part: &Shape, view: View) -> Vec2 {
         }
         Shape::Icon { size, .. } => Vec2::splat(size * view.scale),
         _ => Vec2::ZERO,
+    }
+}
+
+/// A run is one line, so a text part's `width` can't wrap it. It caps the part instead: longer text is cut to
+/// fit and ends in an ellipsis.
+fn fitted(scene: &Scene, part: &Shape, view: View) -> Shape {
+    match part {
+        Shape::Text { at, text, size, weight, color, anchor, width: Some(width) } => {
+            let font = face(*weight, size * view.scale);
+            let text = controls::truncate(&*scene.canvas, text, font, width.max(0.0) * view.scale);
+            Shape::Text { at: *at, text, size: *size, weight: *weight, color: *color, anchor: *anchor, width: None }
+        }
+        other => other.clone(),
     }
 }
 
@@ -467,5 +481,48 @@ mod tests {
             [shade(glow, bounds, bounds.center()), shade(glow, bounds, pos2(0.0, 0.0))],
             [Color32::WHITE, Color32::BLACK]
         );
+    }
+
+    fn run_texts(parts: Vec<Shape>, anchor: Anchor) -> Vec<(Rect, String)> {
+        use super::super::fixture::Stage;
+        let mut run = notchbase_sdk::draw::run(parts, 200.0, 20.0);
+        if let Shape::Run { anchor: to, .. } = &mut run {
+            *to = anchor;
+        }
+        let node = notchbase_sdk::protocol::Node::Canvas(CanvasNode {
+            width: 340.0,
+            height: 40.0,
+            shapes: vec![run],
+            ..CanvasNode::default()
+        });
+        Stage::new().paint(&node, Rect::from_min_size(pos2(0.0, 0.0), vec2(340.0, 40.0))).texts()
+    }
+
+    #[test]
+    fn a_text_in_a_run_with_a_width_is_cut_to_it() {
+        use notchbase_sdk::draw::text;
+        let name = "A very long place name that cannot fit";
+        let capped = text(name, 0.0, 0.0).size(17.0).semibold().wrap(80.0);
+        let shown = run_texts(vec![capped, text("GMT", 0.0, 0.0).size(10.0)], Anchor::Left);
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown[0].1.ends_with('…') && shown[0].1.len() < name.len(), "{:?}", shown[0].1);
+        assert!(shown[0].0.width() <= 80.5, "it fits its cap: {}", shown[0].0.width());
+        assert_eq!(shown[1].1, "GMT", "its neighbour is left alone");
+        assert!(shown[1].0.left() >= shown[0].0.right(), "and sits after it, not on top");
+    }
+
+    #[test]
+    fn a_text_that_fits_its_width_is_untouched() {
+        use notchbase_sdk::draw::text;
+        let shown = run_texts(vec![text("Oslo", 0.0, 0.0).size(17.0).wrap(120.0)], Anchor::Left);
+        assert_eq!(shown.iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["Oslo"]);
+    }
+
+    #[test]
+    fn a_run_part_without_a_width_is_never_cut() {
+        use notchbase_sdk::draw::text;
+        let long = "An uncapped part is as long as it likes";
+        let shown = run_texts(vec![text(long, 0.0, 0.0).size(13.0)], Anchor::Left);
+        assert_eq!(shown[0].1, long);
     }
 }

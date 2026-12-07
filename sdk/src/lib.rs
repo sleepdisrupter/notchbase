@@ -35,7 +35,7 @@ pub mod prelude {
     pub use crate::element::{
         Element, Sizing, adaptive, badge, button, canvas, card, checkbox, chip, column, divider, dot, dropdown, icon,
         image, keycaps, keyed, list, month, palette, pan, picker, progress, ring, round_button, row, segmented,
-        shortcut, slider, space, spacer, swatch, text, text_input, timer, toggle, week, wheel,
+        shortcut, slider, space, spacer, swap, swatch, text, text_input, timer, toggle, week, wheel,
     };
     pub use crate::protocol::{
         Align, Anchor, AudioInput, ButtonStyle, CalendarEvent, CalendarFeed, CalendarInfo, Capture, Color,

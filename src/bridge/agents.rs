@@ -20,6 +20,14 @@ pub enum Choices {
     Elsewhere,
 }
 
+/// One agent's row in Settings: whether it's on, and whether it's installed on this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgentSwitch {
+    pub provider: Provider,
+    pub on: bool,
+    pub found: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AgentsView {
     pub running: Vec<RunRow>,

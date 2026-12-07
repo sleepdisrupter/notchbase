@@ -207,7 +207,7 @@ impl Editor {
     fn palette(&self, calendars: &[CalendarInfo]) -> Element<Msg> {
         let own = self.own_color(calendars);
         let swatches = self.swatches(calendars);
-        let chosen = swatches.iter().position(|swatch| *swatch == self.color).unwrap_or(0);
+        let chosen = self.chosen_swatch(&swatches);
         let colors = swatches.iter().map(|swatch| swatch.map_or(own, Tone::color));
         palette(colors).selected(Some(chosen)).on_select(|index| Msg::Editor(Change::Color(index))).into()
     }
@@ -216,9 +216,22 @@ impl Editor {
         self.chosen(calendars).and_then(|index| calendars[index].color).unwrap_or_else(|| Tone::Blue.color())
     }
 
+    /// The calendar's own color, then one swatch per color the notch can actually show. The host paints every
+    /// tone in its four-hue palette, so Orange and Yellow, or Blue and Purple, would be identical circles.
     fn swatches(&self, calendars: &[CalendarInfo]) -> Vec<Option<Tone>> {
-        let own = self.own_color(calendars);
-        std::iter::once(None).chain(PALETTE.into_iter().filter(|tone| tone.color() != own).map(Some)).collect()
+        let mut seen = vec![self.own_color(calendars)];
+        let distinct = PALETTE.into_iter().filter(|tone| {
+            let new = !seen.contains(&tone.color());
+            seen.push(tone.color());
+            new
+        });
+        std::iter::once(None).chain(distinct.map(Some)).collect()
+    }
+
+    /// A color saved as Teal or Pink before the duplicates were folded still lights up its twin's swatch.
+    fn chosen_swatch(&self, swatches: &[Option<Tone>]) -> usize {
+        let Some(tone) = self.color else { return 0 };
+        swatches.iter().position(|swatch| swatch.is_some_and(|swatch| swatch.color() == tone.color())).unwrap_or(0)
     }
 
     fn dates(&self, first: Date, today: Date, monday_first: bool) -> Element<Msg> {
@@ -390,6 +403,32 @@ mod tests {
         assert_eq!(editor.color(), None, "the first swatch is the calendar's own color");
         let purple = CalendarInfo { color: Some(Tone::Purple.color()), ..calendars()[0].clone() };
         assert!(!editor.swatches(&[purple]).contains(&Some(Tone::Purple)), "its twin isn't offered again");
+    }
+
+    #[test]
+    fn no_two_swatches_look_alike() {
+        let editor = Editor::new(0, &zone(), date(2026, 9, 30));
+        let swatches = editor.swatches(&calendars());
+        let own = Tone::Blue.color();
+        let shown: Vec<Color> = swatches.iter().map(|swatch| swatch.map_or(own, Tone::color)).collect();
+        for (at, color) in shown.iter().enumerate() {
+            assert!(!shown[..at].contains(color), "swatch {at} repeats an earlier color: {shown:?}");
+        }
+        assert_eq!(swatches, [None, Some(Tone::Red), Some(Tone::Orange), Some(Tone::Green)]);
+    }
+
+    #[test]
+    fn an_old_pick_lights_its_twin() {
+        let mut editor = Editor::new(0, &zone(), date(2026, 9, 30));
+        let swatches = editor.swatches(&calendars());
+        for (old, twin) in [(Tone::Pink, 1), (Tone::Yellow, 2), (Tone::Teal, 3), (Tone::Red, 1)] {
+            editor.color = Some(old);
+            assert_eq!(editor.chosen_swatch(&swatches), twin, "{old:?}");
+        }
+        editor.color = None;
+        assert_eq!(editor.chosen_swatch(&swatches), 0);
+        editor.color = Some(Tone::Purple);
+        assert_eq!(editor.chosen_swatch(&swatches), 0, "pearl is the calendar's own color here");
     }
 
     #[test]

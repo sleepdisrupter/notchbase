@@ -10,6 +10,11 @@ use notchbase_sdk::prelude::*;
 use options::Options;
 
 pub const ID: &str = "screen-recorder";
+pub const SAVE_REPLAY: &str = "save-replay";
+pub const REPLAY_ARMED: &str = "replay_armed";
+pub const REPLAY_LENGTH: &str = "replay_length";
+pub const REPLAY_STATUS: &str = "replay_status";
+pub const REPLAY_SHORTCUT: &str = "Ctrl+Alt+Shift+R";
 const RECORD: &str = "record";
 const CHIP_GAP: f32 = 5.0;
 const SAVED_FOR: Duration = Duration::from_millis(2600);
@@ -45,7 +50,8 @@ impl Tool for ScreenRecorder {
             Manifest::new(ID, "Record Screen")
                 .description("Record an area of the screen with microphone and desktop audio")
                 .version(env!("CARGO_PKG_VERSION"))
-                .shortcut(RECORD, "Record Screen", Some("Ctrl+Alt+R")),
+                .shortcut(RECORD, "Record Screen", Some("Ctrl+Alt+R"))
+                .shortcut(SAVE_REPLAY, "Save Instant Replay", Some(REPLAY_SHORTCUT)),
         )
     }
 
@@ -150,7 +156,12 @@ impl ScreenRecorder {
         let desktop =
             chip("", self.options.desktop_audio).icons(Icon::Speaker, Icon::SpeakerMuted).on_toggle(Msg::DesktopAudio);
         let controls = row![self.microphone_menu(), desktop].spacing(CHIP_GAP);
-        tile.symbol(dot(Tone::Red, WELL_DOT)).footer(controls)
+        let tile = tile.symbol(dot(Tone::Red, WELL_DOT)).footer(controls);
+        if self.options.replay_armed {
+            tile.accessory(text(&self.options.replay_status).subheadline().secondary())
+        } else {
+            tile
+        }
     }
 
     fn microphone_menu(&self) -> Element<Msg> {

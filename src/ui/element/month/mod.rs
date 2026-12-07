@@ -45,7 +45,7 @@ fn days(scene: &mut Scene, grid: &Grid, month: &MonthNode, id: Id, live: bool) {
     if let Some(index) = chosen {
         let ctx = scene.ui.ctx().clone();
         let (trail, lead) = liquid::follow(&ctx, id.with(("selection", key)), grid.center(index));
-        liquid::drop(scene.canvas, trail, lead, RADIUS, color::over(white(CHOSEN), Color32::BLACK));
+        liquid::drop(scene.canvas, trail, lead, RADIUS, white(CHOSEN));
     }
     for (index, cell) in cells.iter().enumerate() {
         let center = grid.center(index);
@@ -81,7 +81,7 @@ fn day(scene: &mut Scene, center: Pos2, day: u8, today: bool, chosen: bool, hove
         scene.canvas.circle(center, RADIUS, white(HOVER * hover));
     }
     let (font, ink): (_, Color32) = match (today, chosen) {
-        (true, _) => (font::semibold(font::body().size), Color32::WHITE),
+        (true, _) => (font::semibold(font::body().size), color::PEARL),
         (false, true) => (font::semibold(font::body().size), label()),
         (false, false) => (font::body(), label()),
     };

@@ -27,7 +27,7 @@ Find is the file locator in the open panel: a magnifier button mirrored against 
 | `notchbase-find-scan` | One to four listers, alive only while there are folders to list, at utility priority (`QOS_CLASS_UTILITY` and utility disk I/O on macOS, background mode on Windows). |
 | watcher | macOS: an FSEvents stream on a dispatch queue. Windows: `notchbase-find-watch`, a drain-only completion-port loop over `ReadDirectoryChangesExW` per fixed drive. Other systems: none; roots are reconciled every 30 minutes instead. |
 | `notchbase-find-icons` | Draws file icons by type (never by a result's own path), one icon for all folders, and app icons per app. |
-| `notchbase-find-recents` | macOS only, transient: one Spotlight query for recently used files at start and when Find opens, at most every 5 minutes. |
+| `notchbase-find-recents` | Transient: one read of the files used lately at start and when Find opens, at most every 5 minutes. A Mac asks Spotlight; Windows reads the shortcuts in `%APPDATA%\Microsoft\Windows\Recent`, newest first, and leaves out targets that are gone or are folders. |
 | `notchbase-find-apps` (the librarian) | Reads what the system says about each app of the index: the name it shows, whether it only runs in the background, how often and when it was last used. Blocks until the query thread hands it a new list of apps. On Windows it first writes the shortcuts for Store apps, on a short-lived `notchbase-find-store-apps` thread. |
 | `notchbase-summon` | Takes and gives back the system's search key as the switch changes; a second thread, `notchbase summon key`, runs the event tap (macOS) or the keyboard hook (Windows) while the switch is on. |
 

@@ -302,7 +302,7 @@ fn paint_duration(canvas: &mut Canvas, content: Rect, seconds: f64) {
     let width = canvas.text_width(text.as_str(), font::caption()) + 8.0;
     let pill = Rect::from_min_size(content.left_bottom() + vec2(3.0, -3.0 - PILL_H), vec2(width, PILL_H));
     canvas.rect(pill, PILL_H * 0.5, Color32::from_black_alpha(150));
-    canvas.text(pill.center(), Align2::CENTER_CENTER, text, font::caption(), Color32::WHITE);
+    canvas.text(pill.center(), Align2::CENTER_CENTER, text, font::caption(), color::PEARL);
 }
 
 fn paint_caption(canvas: &mut Canvas, tile: Rect, well: Rect, item: &Item, hover: f32, sel: f32) {
@@ -430,5 +430,18 @@ mod tests {
         assert!(page.status.previous().is_some() && page.buttons.previous().is_some(), "the rows below fade too");
         frames(&mut harness, &mut page, &shelf, 60);
         assert!(page.tiles.is_empty() && !page.is_animating());
+    }
+
+    #[test]
+    fn panel_keeps_its_height_until_the_tiles_are_gone() {
+        let mut harness = crate::pages::harness::Harness::new();
+        let (mut page, mut shelf) = (ShelfPage::default(), shelf_of(&["Cargo.toml", "Cargo.lock"]));
+        frames(&mut harness, &mut page, &shelf, 3);
+        let tall = page.height(&shelf, 340.0);
+        shelf.clear();
+        frames(&mut harness, &mut page, &shelf, 2);
+        assert_eq!(page.height(&shelf, 340.0), tall, "the tiles are still fading, so nothing is cut off");
+        frames(&mut harness, &mut page, &shelf, 60);
+        assert_eq!(page.height(&shelf, 340.0), super::super::EMPTY_H);
     }
 }

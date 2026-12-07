@@ -1,16 +1,35 @@
-//! Claude and ChatGPT plan usage: how much of the 5-hour and weekly limits is used, and when each resets. Each reader
-//! works on a thread of its own and calls `Wake` when something new is in. Shared by the Stats page and the dock.
+//! Plan usage for the agents notchbase watches: how much of each limit is used and when it resets. Claude and
+//! ChatGPT (Codex) have their own readers; Gemini and Copilot read their account services through `Remote`. All of
+//! them are event-driven: a reader sleeps until the Stats page opens, an agent's turn ends or the user asks, and
+//! calls `Wake` when something new is in. `UsageSource` is the one shape the Stats page lists. Shared with the dock.
 
 pub mod claude;
 pub mod codex;
+mod copilot;
+mod gemini;
+mod http;
+mod remote;
+mod schedule;
+mod source;
+mod watch;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub use claude::{Claude, PlanUsage, USAGE_STALE_AFTER, UsageWindow};
 pub use codex::Codex;
+pub use remote::Remote;
+pub use source::{Amount, FIVE_HOURS, KNOWN, Known, State, Support, UsageSource, WEEK, Window, known};
 
 /// Called from a reader's thread when it has something new.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// The readers for the agents whose usage comes from an account service. Each stays asleep until it's switched on.
+pub fn remotes(wake: &Wake) -> Vec<Remote> {
+    vec![
+        Remote::new(gemini::source(), gemini::Gemini::system(), Arc::clone(wake)),
+        Remote::new(copilot::source(), copilot::Copilot::system(), Arc::clone(wake)),
+    ]
+}
 
 /// Locks a mutex, and still hands it over if a thread panicked holding it.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

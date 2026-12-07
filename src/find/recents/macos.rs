@@ -1,6 +1,5 @@
 //! Asks Spotlight for the files used lately under home.
 
-use std::collections::HashSet;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::null;
@@ -10,6 +9,7 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSArray, NSDate, NSString};
 
+use super::newest_first;
 use crate::find::context::Stamp;
 use crate::find::usage::Used;
 
@@ -87,15 +87,6 @@ fn asking(since: Stamp) -> Option<String> {
     Some(format!("{NEWER_THAN}{since}{END_OF_DATE}"))
 }
 
-fn newest_first(mut used: Vec<Used>, since: Stamp, most: usize) -> Vec<Used> {
-    used.retain(|used| used.last >= since && used.path.is_absolute());
-    used.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| a.path.cmp(&b.path)));
-    let mut listed = HashSet::new();
-    used.retain(|used| listed.insert(used.path.clone()));
-    used.truncate(most);
-    used
-}
-
 fn stamp(seconds: f64) -> Option<Stamp> {
     (seconds.is_finite() && seconds >= 1.0 && seconds <= f64::from(Stamp::MAX)).then_some(seconds as Stamp)
 }
@@ -108,30 +99,10 @@ mod tests {
 
     const MONDAY_NOON: Stamp = 1_704_110_400;
 
-    fn used(path: &str, last: Stamp) -> Used {
-        Used { path: PathBuf::from(path), last }
-    }
-
     #[test]
     fn query_names_last_used_date() {
         assert_eq!(asking(MONDAY_NOON).as_deref(), Some("kMDItemLastUsedDate >= $time.iso(2024-01-01T12:00:00Z)"));
         assert_eq!(asking(0).as_deref(), Some("kMDItemLastUsedDate >= $time.iso(1970-01-01T00:00:00Z)"));
-    }
-
-    #[test]
-    fn used_newest_first_once() {
-        let gathered = vec![
-            used("/Users/john/old.txt", MONDAY_NOON - 50),
-            used("/Users/john/b.txt", MONDAY_NOON + 10),
-            used("relative.txt", MONDAY_NOON + 99),
-            used("/Users/john/a.txt", MONDAY_NOON + 10),
-            used("/Users/john/c.txt", MONDAY_NOON + 5),
-            used("/Users/john/c.txt", MONDAY_NOON + 30),
-        ];
-        let kept = newest_first(gathered.clone(), MONDAY_NOON, 10);
-        let names: Vec<&str> = kept.iter().filter_map(|used| used.path.to_str()).collect();
-        assert_eq!(names, ["/Users/john/c.txt", "/Users/john/a.txt", "/Users/john/b.txt"]);
-        assert_eq!(newest_first(gathered, MONDAY_NOON, 1), [used("/Users/john/c.txt", MONDAY_NOON + 30)]);
     }
 
     #[test]

@@ -27,6 +27,7 @@ impl<T> Outbox<T> {
         std::mem::take(&mut *lock(&self.items))
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         lock(&self.items).is_empty()
     }

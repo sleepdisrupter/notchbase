@@ -1,4 +1,4 @@
-use notchbase_sdk::protocol::{Event, Node, Request, Start, Values};
+use notchbase_sdk::protocol::{Event, Node, Request, SettingKind, Start, Values};
 use notchbase_sdk::{Driver, Runtime, Waker};
 
 use super::*;
@@ -123,4 +123,32 @@ fn live_activity_stops_it() {
     recorder
         .event(Event::Recording { update: RecordingUpdate::State { state: RecordingState::Recording { since: 5 } } });
     assert_eq!(recorder.click_icon(Icon::Stop, 0), [Request::StopRecording]);
+}
+
+#[test]
+fn replay_settings_fit_the_existing_rows_and_default_to_off() {
+    let manifest = ScreenRecorder::manifest();
+    let spec = |key| manifest.settings.iter().find(|setting| setting.key == key).unwrap();
+    assert_eq!(spec(REPLAY_ARMED).default, Value::Bool(false));
+    let length = spec(REPLAY_LENGTH);
+    assert_eq!(length.default.as_str(), Some("60"));
+    let SettingKind::Choice { options } = &length.kind else { panic!("replay lengths must be choices") };
+    assert_eq!(options.iter().map(|choice| choice.value.as_str()).collect::<Vec<_>>(), ["30", "60", "120", "300"]);
+    let shortcut = manifest.shortcuts.iter().find(|key| key.id == SAVE_REPLAY).unwrap();
+    assert_eq!(shortcut.default.as_deref(), Some(REPLAY_SHORTCUT));
+}
+
+#[test]
+fn replay_status_is_projected_without_creating_a_live_activity() {
+    let mut runtime = started();
+    assert!(runtime.views().tile.unwrap().accessory.is_none());
+    let values = [(REPLAY_ARMED.to_owned(), true.into()), (REPLAY_STATUS.to_owned(), "Replay armed".into())]
+        .into_iter()
+        .collect();
+    runtime.handle(vec![Event::Settings { values }]);
+    let views = runtime.views();
+    assert!(matches!(views.tile.unwrap().accessory, Some(Node::Text(text)) if text.text == "Replay armed"));
+    assert!(views.live.is_none());
+    let requests = runtime.handle(vec![Event::Shortcut { id: SAVE_REPLAY.into() }]).requests;
+    assert!(requests.is_empty(), "the trusted app binding handles this shortcut");
 }

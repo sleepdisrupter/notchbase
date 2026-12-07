@@ -8,7 +8,7 @@ pub fn target(folder: &Path, prefix: &str, time: LocalTime, extension: &str) -> 
     let stem = stem(prefix, time);
     (1..)
         .map(|n| folder.join(numbered(&stem, n, extension)))
-        .find(|path| !path.exists())
+        .find(|path| path.symlink_metadata().is_err())
         .unwrap_or_else(|| folder.join(format!("{stem}.{extension}")))
 }
 

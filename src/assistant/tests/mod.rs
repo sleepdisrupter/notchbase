@@ -3,6 +3,7 @@ mod call;
 mod child;
 mod flow;
 mod runs;
+mod usage;
 mod waiting;
 mod wire;
 
@@ -47,13 +48,13 @@ impl Drop for TempDir {
     }
 }
 
-struct Running {
-    assistant: Assistant,
-    wakes: Arc<AtomicUsize>,
-    dir: TempDir,
+pub(in crate::assistant) struct Running {
+    pub(in crate::assistant) assistant: Assistant,
+    pub(in crate::assistant) wakes: Arc<AtomicUsize>,
+    pub(in crate::assistant) dir: TempDir,
 }
 
-fn running(hold_for: HoldFor) -> Running {
+pub(in crate::assistant) fn running(hold_for: HoldFor) -> Running {
     let dir = TempDir::new();
     let wakes = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&wakes);
@@ -65,7 +66,7 @@ fn running(hold_for: HoldFor) -> Running {
     Running { assistant, wakes, dir }
 }
 
-fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
+pub(in crate::assistant) fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + PATIENCE;
     loop {
         if let Some(found) = probe() {

@@ -36,6 +36,7 @@ use super::PageCtx;
 use crate::bridge::{Action, FindRow, FindState, FindView, How, ONE_SCREEN, PINNED_AT_MOST, PanelData, Pick, Pinned};
 use crate::platform::{Feel, haptic};
 use crate::ui::canvas::{Mark, fade};
+use crate::ui::color;
 use crate::ui::field::{self as text_field, Focus};
 use crate::ui::menu::Menu;
 use crate::ui::rows;
@@ -401,7 +402,7 @@ impl FindPage {
         let mark = ctx.canvas.mark();
         for (reach, light) in launch::HALO {
             let radius = row::ICON * scale * reach;
-            ctx.canvas.circle(pose.at, radius, egui::Color32::WHITE.gamma_multiply(light * pose.glow));
+            ctx.canvas.circle(pose.at, radius, color::PEARL.gamma_multiply(light * pose.glow));
         }
         row::emblem(ctx, row, &mut self.icons, pose.at, scale);
         ctx.canvas.since(mark).iter_mut().for_each(|shape| fade(shape, pose.alpha));

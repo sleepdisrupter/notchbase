@@ -1,5 +1,7 @@
 //! Global hotkeys: the tools' shortcuts, and Escape while something is listening for it.
 
+use std::time::Instant;
+
 use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager};
 use winit::event_loop::EventLoopProxy;
@@ -28,7 +30,7 @@ impl Hotkeys {
     pub(super) fn install(&mut self, proxy: &EventLoopProxy<UserEvent>) -> global_hotkey::Result<()> {
         let manager = GlobalHotKeyManager::new()?;
         let send = events::sender(proxy);
-        GlobalHotKeyEvent::set_event_handler(Some(move |event| send(UserEvent::HotKey(event))));
+        GlobalHotKeyEvent::set_event_handler(Some(move |event| send(UserEvent::HotKey(event, Instant::now()))));
         self.manager = Some(manager);
         Ok(())
     }

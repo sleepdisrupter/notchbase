@@ -12,16 +12,20 @@ use std::time::{Duration, Instant};
 
 use super::board::{Board, Held};
 use super::call::{Inbound, Request};
+use super::desk::{self, AppDesk, Hub, McpEvent};
 use super::endpoint::{self, Endpoint};
-use super::prompt::Provider;
+use super::mcp::proto::Request as McpRequest;
+use super::provider::Provider;
+use super::statusline;
 use super::token;
+use super::usage::Usage;
 use super::wire::{self, Answer};
 use crate::poll::{Wake, lock};
 
 const MAX_CONNECTIONS: usize = 64;
 const READ_TIMEOUT: Duration = Duration::from_secs(3);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
-const POLL: Duration = Duration::from_millis(200);
+pub(super) const POLL: Duration = Duration::from_millis(200);
 const SWEEP_EVERY: Duration = Duration::from_secs(1);
 const ALIVE_EVERY: Duration = Duration::from_secs(5);
 const UNBLOCK_TIMEOUT: Duration = Duration::from_millis(300);
@@ -34,7 +38,7 @@ pub(super) struct Server {
     port: u16,
 }
 
-struct Shared {
+pub(super) struct Shared {
     board: Mutex<Board>,
     wake: Wake,
     token: String,
@@ -42,6 +46,10 @@ struct Shared {
     live: AtomicUsize,
     shows: AtomicU64,
     hold_for: HoldFor,
+    /// What AI clients asked for through `notchbase mcp`, waiting for the app.
+    pub(super) hub: Hub,
+    /// What moved the agents' plan usage, waiting for the app.
+    usage: Usage,
 }
 
 impl Server {
@@ -58,6 +66,8 @@ impl Server {
             live: AtomicUsize::new(0),
             shows: AtomicU64::new(0),
             hold_for,
+            hub: Hub::default(),
+            usage: Usage::default(),
         });
         let accepting = Arc::clone(&shared);
         let accepted =
@@ -83,6 +93,30 @@ impl Server {
         self.shared.shows.load(Ordering::SeqCst)
     }
 
+    /// Takes what AI clients asked for since the last call.
+    pub(super) fn mcp_events(&self) -> Vec<McpEvent> {
+        self.shared.hub.drain()
+    }
+
+    /// Takes the agents whose turn ended or whose tool finished since the last call.
+    pub(super) fn usage_asks(&self) -> Vec<Provider> {
+        self.shared.usage.asks()
+    }
+
+    /// Takes the plan usage Claude Code's status line pushed since the last call.
+    pub(super) fn statusline(&self) -> Option<serde_json::Value> {
+        self.shared.usage.take_line()
+    }
+
+    pub(super) fn allow_mcp_questions(&self, allowed: bool) {
+        self.shared.hub.allow_questions(allowed);
+    }
+
+    /// Forgets what AI clients have going on, for when their channel is switched off.
+    pub(super) fn forget_mcp(&self) {
+        self.shared.hub.clear();
+    }
+
     pub(super) fn stop(&self) {
         self.shared.stop.store(true, Ordering::SeqCst);
         lock(&self.shared.board).release_all();
@@ -93,11 +127,18 @@ impl Server {
 }
 
 impl Shared {
-    fn stopping(&self) -> bool {
+    pub(super) fn stopping(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
     }
 
-    fn change<R>(&self, edit: impl FnOnce(&mut Board) -> R) -> R {
+    /// Tells the app there is something new to look at.
+    pub(super) fn woke(&self) {
+        if !self.stopping() {
+            (self.wake)();
+        }
+    }
+
+    pub(super) fn change<R>(&self, edit: impl FnOnce(&mut Board) -> R) -> R {
         let (result, changed) = {
             let mut board = lock(&self.board);
             let before = board.version();
@@ -117,6 +158,45 @@ impl Shared {
         };
         if !self.stopping() {
             (self.wake)();
+        }
+    }
+}
+
+impl Shared {
+    /// The status line's numbers, kept for the app when Claude is switched on. Whatever else arrives is dropped.
+    fn statusline(&self, pushed: &serde_json::Value) {
+        if !self.change(|board| board.enabled(Provider::Claude)) {
+            return;
+        }
+        if let Some(line) = statusline::sanitize(pushed) {
+            self.usage.push_line(line);
+            self.woke();
+        }
+    }
+
+    /// Tells the app an agent's usage may have moved, unless that agent is off.
+    fn note_usage(&self, event: &wire::Event) {
+        if self.change(|board| board.enabled(event.provider)) && self.usage.note(event) {
+            self.woke();
+        }
+    }
+}
+
+impl Shared {
+    /// One tool call from `notchbase mcp`: a notice, progress or done is answered at once, and an ask is held until it
+    /// is answered, dismissed, out of time, or the client hangs up (then nothing is written back).
+    fn mcp(&self, mut stream: &TcpStream, request: &McpRequest) {
+        let reply = if self.change(|board| board.enabled(Provider::Mcp)) {
+            let (reply, hung) = desk::serve(self, request, &|| hung_up(stream));
+            if hung {
+                return;
+            }
+            reply
+        } else {
+            AppDesk::off()
+        };
+        if let Some(line) = wire::encode(&reply) {
+            let _ = stream.write_all(&line).and_then(|()| stream.flush());
         }
     }
 }
@@ -195,8 +275,11 @@ fn serve(stream: TcpStream, shared: &Shared) {
     let event = match receive(&stream, &shared.token) {
         Some(Inbound::Hook(envelope)) => envelope.event,
         Some(Inbound::Call(call)) => return shared.call(call.call),
+        Some(Inbound::Mcp(call)) => return shared.mcp(&stream, &call.mcp),
+        Some(Inbound::Statusline(call)) => return shared.statusline(&call.statusline),
         None => return,
     };
+    shared.note_usage(&event);
     let hold = (shared.hold_for)(event.provider, event.agent.is_some());
     let now = Instant::now();
     if let Some(held) = shared.change(|board| board.apply(event, now)) {

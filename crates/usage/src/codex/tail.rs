@@ -18,14 +18,46 @@ pub(super) struct Tail {
 }
 
 pub(super) fn last_snapshot(path: &Path, len: u64, written: SystemTime) -> io::Result<Tail> {
-    let parse = |line: &[u8]| {
-        // A plain byte search skips most lines without parsing any JSON.
-        if !line.windows(MARKER.len()).any(|w| w == MARKER) {
-            return None;
+    backwards(File::open(path)?, len, MAX_BYTES, |line| parse(line, written))
+}
+
+fn parse(line: &[u8], written: SystemTime) -> Option<Snapshot> {
+    if line.len() > MAX_LINE || !line.windows(MARKER.len()).any(|w| w == MARKER) {
+        return None;
+    }
+    snapshot::parse(std::str::from_utf8(line).ok()?, written)
+}
+
+/// The verified end of a rollout. Partially written records are reconsidered after the next notification.
+#[derive(Default)]
+pub(super) struct Cursor {
+    offset: u64,
+    seen_len: Option<u64>,
+    written: Option<SystemTime>,
+}
+
+impl Cursor {
+    pub(super) fn update(&mut self, path: &Path, len: u64, written: SystemTime) -> io::Result<Option<Snapshot>> {
+        if self.seen_len == Some(len) && self.written == Some(written) {
+            return Ok(None);
         }
-        snapshot::parse(std::str::from_utf8(line).ok()?, written)
-    };
-    backwards(File::open(path)?, len, MAX_BYTES, parse)
+        let mut file = File::open(path)?;
+        let added = len.saturating_sub(self.offset);
+        let bootstrap = self.seen_len.is_none_or(|seen| len <= seen) || added > MAX_BYTES;
+        let mut found = if bootstrap { last_snapshot(path, len, written)?.found } else { None };
+        let read_from = if bootstrap { len.saturating_sub(MAX_LINE as u64) } else { self.offset };
+        let mut bytes = vec![0; (len - read_from) as usize];
+        file.seek(SeekFrom::Start(read_from))?;
+        file.read_exact(&mut bytes)?;
+        let complete = bytes.iter().rposition(|&byte| byte == b'\n').map_or(0, |index| index + 1);
+        if !bootstrap {
+            found = bytes[..complete].rsplit(|&byte| byte == b'\n').find_map(|line| parse(line, written));
+        }
+        self.offset = read_from + complete as u64;
+        self.seen_len = Some(len);
+        self.written = Some(written);
+        Ok(found)
+    }
 }
 
 fn backwards(
@@ -170,6 +202,33 @@ mod tests {
         assert_eq!(found_in(&text, MAX_BYTES), Some((20.0, at(T0 + 60))));
         assert_eq!(found_in(&line(30, T0), MAX_BYTES), Some((30.0, at(T0))), "the first line counts");
         assert_eq!(found_in(&text, 1000), None, "nothing within the cap");
+    }
+
+    #[test]
+    fn tails_only_appends_preserving_partial_lines_and_reopening_replaced_files() {
+        use std::io::Write as _;
+
+        let dir = Scratch::new();
+        let path = dir.write("rollout-a.jsonl", &[line(5, T0)], at(T0));
+        let mut cursor = super::Cursor::default();
+        let read =
+            |cursor: &mut super::Cursor, secs| cursor.update(&path, std::fs::metadata(&path).unwrap().len(), at(secs));
+        assert_eq!(read(&mut cursor, T0).unwrap().unwrap().at, at(T0));
+
+        let added = line(15, T0 + 1);
+        let mut append = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let (first, rest) = added.as_bytes().split_at(added.len() / 2);
+        append.write_all(first).unwrap();
+        assert_eq!(read(&mut cursor, T0 + 1).unwrap(), None);
+        append.write_all(rest).unwrap();
+        append.write_all(b"\n").unwrap();
+        let updated = read(&mut cursor, T0 + 2).unwrap().unwrap();
+        assert_eq!((updated.at, updated.primary.unwrap().percent), (at(T0 + 1), 15.0));
+        assert_eq!(read(&mut cursor, T0 + 2).unwrap(), None);
+
+        drop(append);
+        dir.write("rollout-a.jsonl", &[line(25, T0 + 3)], at(T0 + 3));
+        assert_eq!(read(&mut cursor, T0 + 3).unwrap().unwrap().primary.unwrap().percent, 25.0);
     }
 
     #[test]

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "notchbase": {
+      "command": "C:\\Users\\Test User\\AppData\\Local\\Programs\\notchbase\\notchbase.exe",
+      "args": ["mcp"]
+    }
+  }
+}

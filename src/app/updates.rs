@@ -201,7 +201,7 @@ impl App {
     pub(super) fn activities(&self) -> Vec<Activity> {
         let tools = self.tools.views().iter().filter_map(|view| Some(Activity::Tool(view.slot, view.live.clone()?)));
         let updater = self.updates.live().map(|(slot, node)| Activity::Tool(slot, node));
-        in_order(self.video_activities(), self.agents.live(), tools, updater)
+        in_order(self.video_activities(), self.agents.live(), tools.chain(self.mcp_activities()), updater)
     }
 
     pub(super) fn show_activities(&mut self) {
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn activities_in_order() {
         let mood = crate::bridge::Mood::Thinking;
-        let agent = AgentLive { provider: crate::assistant::Provider::Claude, mood, since_ms: 0, count: 1 };
+        let agent = AgentLive::new(crate::assistant::Provider::Claude, mood, 0, 1);
         let tools = [ToolSlot(1), ToolSlot(2)].map(|slot| Activity::Tool(slot, updating(0.5)));
         let download = crate::bridge::VideoLive {
             id: 1,

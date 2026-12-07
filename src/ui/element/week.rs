@@ -1,6 +1,6 @@
 //! The week calendar: a column per day with up to four event blocks, the last turning into +N when there are more.
 
-use egui::{Align2, Color32, Id, Rect, Sense, pos2, vec2};
+use egui::{Align2, Id, Rect, Sense, pos2, vec2};
 use notchbase_sdk::protocol::{MonthNode, UiValue, WeekDay, WeekEvent, WeekNode};
 
 use crate::ui::color::{self, label, secondary_label, tertiary_label, white};
@@ -59,7 +59,7 @@ fn days(scene: &mut Scene, week: &WeekNode, rect: Rect, id: Id, live: bool) {
             true => liquid::follow(&scene.ui.ctx().clone(), id.with("selection"), center),
             false => (center, center),
         };
-        let fill = color::over(white(SELECTED), Color32::BLACK);
+        let fill = white(SELECTED);
         liquid::slab(scene.canvas, columns[chosen], trail.x, lead.x, fill);
     }
     for (index, (day, column)) in week.days.iter().zip(&columns).enumerate() {
@@ -86,7 +86,7 @@ fn date(scene: &mut Scene, day: &WeekDay, column: Rect) {
     let number = pos2(x, column.top() + NUMBER_Y);
     let ink = if day.today {
         scene.canvas.circle(number, NUMBER_R, color::RED);
-        Color32::WHITE
+        color::PEARL
     } else {
         label()
     };
@@ -115,15 +115,14 @@ fn block(scene: &mut Scene, week: &WeekNode, event: &WeekEvent, rect: Rect, id: 
     let response = scene.ui.interact(rect, id, if pressable { Sense::click() } else { Sense::hover() });
     let hover = controls::animate(scene.ui, id.with("hover"), pressable && response.hovered());
     let tone = event.color.map_or(color::BLUE, ink);
-    let fill =
-        color::mix(color::over(tone.gamma_multiply(TINT), Color32::BLACK), tone.gamma_multiply(0.45), hover * 0.4);
+    let fill = color::mix(tone.gamma_multiply(TINT), tone.gamma_multiply(0.45), hover * 0.4);
     scene.canvas.rect(rect, RADIUS, fill);
     let inner = rect.width() - 2.0 * PAD;
     let mut top = rect.top() + TOP;
     if !event.time.is_empty() {
         let time_font = font::semibold(9.0);
         let time = controls::truncate(scene.canvas, &event.time, time_font.clone(), inner);
-        let ink = color::mix(tone, Color32::WHITE, TIME_GLOW);
+        let ink = color::mix(tone, color::PEARL, TIME_GLOW);
         scene.canvas.text(pos2(rect.left() + PAD, top), Align2::LEFT_TOP, time, time_font, ink);
         top += TIME_H;
     }

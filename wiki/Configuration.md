@@ -83,6 +83,7 @@ This is the file a first run writes on Windows with the built-in tools. Plugins 
   "assistant": {
     "enabled": true,
     "provider": "claude",
+    "agents": { "claude": { "enabled": true } },
     "questions_in_notch": true,
     "progress_in_notch": true
   },
@@ -292,14 +293,15 @@ Tool notices set their own duration in code (see [Surfaces](tools/Surfaces.md#no
 
 ### assistant
 
-notchbase can show usage for, and answer prompts from, a coding assistant running on your computer.
+notchbase can show usage for, and answer prompts from, the coding agents running on your computer, any number at once.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `assistant.enabled` | `true` | Turn the assistant features on or off |
-| `assistant.provider` | `"claude"` | `"claude"` for Claude Code, or `"chatgpt"` for Codex |
-| `assistant.questions_in_notch` | `true` | Show the assistant's prompts and questions in the notch, so you can answer them there |
-| `assistant.progress_in_notch` | `true` | Show a small live activity while the assistant works, and a "done" notice when a turn finishes |
+| `assistant.provider` | `"claude"` | `"claude"` for Claude Code, or `"chatgpt"` for Codex. Whose plan usage the Stats tab shows, and, in a config with no `assistant.agents`, the one agent that is watched |
+| `assistant.agents.<key>.enabled` | none (an agent with no entry follows `assistant.provider`) | One entry per agent, `claude`, `codex`, `gemini`, `cursor`, `copilot`, `qwen`, `droid`, `kiro`, `junie` or `auggie`: `true` to watch it, `false` not to. **Settings › Assistant** has a switch for each. As soon as any entry exists, an agent with no entry is off. Needs `assistant.enabled` |
+| `assistant.questions_in_notch` | `true` | Show the agents' prompts and questions in the notch, so you can answer them there (for the agents that allow it) |
+| `assistant.progress_in_notch` | `true` | Show a bead in the closed notch for each agent while it works, and a "done" notice when a turn finishes |
 
 ### updates
 
@@ -378,7 +380,7 @@ macOS only (Windows had it until 0.33; updating there quits an old dock and puts
 | `layout.tabs` | `["media", "tools", "shelf", "agents", "stats"]` | The tabs of the open notch, in order, including tool tabs such as `calendar` |
 | `layout.tools` | every tool, in the order they're found | The order of tools on the Tools tab, by tool id |
 
-`layout.tabs` takes the keys of the built-in tabs (`media`, `tools`, `shelf`, `sound`, `stats`, `agents`) and the ids of tools that have a header tab (the bundled `calendar`). The order in the list is the order of the tabs, so any tab can go anywhere; leave a built-in key out to hide that tab. `sound` isn't listed by default because the Media tab holds the mixer; add it for a tab with the mixer alone. A config.json from before version 3 whose tabs were still the old default, `["media", "tools", "shelf", "sound", "stats"]` (with or without `calendar` after it), drops `sound` once; any other list is kept. A config.json from before version 4 whose tabs don't list `agents` gains it once: just before `stats` when `stats` is listed, otherwise right after the last built-in key (so ahead of any tool tabs such as `calendar` that follow them), otherwise at the end. The old default `["media", "tools", "shelf", "stats"]` becomes today's default that way, and a list that already names `agents` is left as it is. The Agents tab only shows while an assistant is chosen in Settings, so listing `agents` with the assistant off hides it until you turn one on. A tool with a header tab that isn't listed still gets its tab, after the listed ones; turn the tool off on the Tools tab to hide it. Keys that don't match anything are skipped. The Settings page is always reachable from the gear and isn't listed.
+`layout.tabs` takes the keys of the built-in tabs (`media`, `tools`, `shelf`, `sound`, `stats`, `agents`) and the ids of tools that have a header tab (the bundled `calendar`). The order in the list is the order of the tabs, so any tab can go anywhere; leave a built-in key out to hide that tab. `sound` isn't listed by default because the Media tab holds the mixer; add it for a tab with the mixer alone. A config.json from before version 3 whose tabs were still the old default, `["media", "tools", "shelf", "sound", "stats"]` (with or without `calendar` after it), drops `sound` once; any other list is kept. A config.json from before version 4 whose tabs don't list `agents` gains it once: just before `stats` when `stats` is listed, otherwise right after the last built-in key (so ahead of any tool tabs such as `calendar` that follow them), otherwise at the end. The old default `["media", "tools", "shelf", "stats"]` becomes today's default that way, and a list that already names `agents` is left as it is. The Agents tab only shows while an agent is turned on in Settings, so listing `agents` with every agent off hides it until you turn one on. A tool with a header tab that isn't listed still gets its tab, after the listed ones; turn the tool off on the Tools tab to hide it. Keys that don't match anything are skipped. The Settings page is always reachable from the gear and isn't listed.
 
 A tool without a header tab can't be listed; its page opens from its tile on the Tools tab.
 

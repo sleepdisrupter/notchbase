@@ -23,7 +23,7 @@ pub use display::{
     shortcut, space, spacer, swatch, text, timer,
 };
 pub(crate) use handler::{Handler, Handlers};
-pub use layout::{Column, Pan, Row, Sizing, adaptive, card, column, keyed, list, pan, row};
+pub use layout::{Column, Pan, Row, Sizing, adaptive, card, column, keyed, list, pan, row, swap};
 pub use palette::{Palette, palette};
 
 use std::rc::Rc;
@@ -69,6 +69,11 @@ enum Kind<Msg> {
         island: Box<Element<Msg>>,
     },
     Keyed {
+        key: String,
+        child: Box<Element<Msg>>,
+    },
+    Swap {
+        id: String,
         key: String,
         child: Box<Element<Msg>>,
     },
@@ -186,6 +191,7 @@ impl<Msg> Element<Msg> {
                 Node::Adaptive { notch: Box::new(notch.lower(handlers)), island: Box::new(island.lower(handlers)) }
             }
             Kind::Keyed { key, child } => Node::Keyed { key, child: Box::new(child.lower(handlers)) },
+            Kind::Swap { id, key, child } => Node::Swap { id, key, child: Box::new(child.lower(handlers)) },
             Kind::Pan { child, offset, on_pan, on_tap } => Node::Pan {
                 child: Box::new(child.lower(handlers)),
                 offset,
@@ -281,6 +287,7 @@ impl<Msg: 'static> Element<Msg> {
             Kind::List { children } => Kind::List { children: all(children) },
             Kind::Adaptive { notch, island } => Kind::Adaptive { notch: one(notch), island: one(island) },
             Kind::Keyed { key, child } => Kind::Keyed { key, child: one(child) },
+            Kind::Swap { id, key, child } => Kind::Swap { id, key, child: one(child) },
             Kind::Pan { child, offset, on_pan, on_tap } => Kind::Pan {
                 child: one(child),
                 offset,

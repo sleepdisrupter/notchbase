@@ -1,0 +1,8 @@
+{
+  "$schema": "https://charm.land/crush.json",
+  // tools I trust without asking
+  "permissions": {
+    "allowed_tools": ["view", "ls"]
+  },
+  "mcp": {}
+}

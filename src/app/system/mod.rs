@@ -11,6 +11,7 @@ use std::time::Instant;
 use crate::bridge::{Action, NotificationKind, NotificationView, ToolSlot};
 use crate::platform::{self, KnownDir};
 use crate::system::awake::Awake;
+use crate::system::brightness::Changes as BrightnessChanges;
 use crate::system::downloads::Downloads;
 use crate::system::focus::{FocusWatch, Reading};
 use crate::system::menus::{MenuWatch, edge_in};
@@ -43,6 +44,7 @@ pub(super) struct System {
     mission_control: Option<MissionControl>,
     in_mission_control: bool,
     sensors: Option<SensorWatch>,
+    brightness: Option<BrightnessChanges>,
     downloads: Option<Downloads>,
     focus: Option<FocusWatch>,
     menus: Option<MenuWatch>,

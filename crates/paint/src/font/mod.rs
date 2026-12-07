@@ -10,6 +10,7 @@ use egui::{FontData, FontDefinitions, FontFamily, FontId};
 use system::FontSource;
 
 const SEMIBOLD_FAMILY: &str = "semibold";
+const FIGURES_FAMILY: &str = "figures";
 
 pub fn regular(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
@@ -19,8 +20,21 @@ pub fn semibold(size: f32) -> FontId {
     FontId::new(size, semibold_family())
 }
 
+/// Code and commands. Numbers in the UI never use it, see [`figures`].
 pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
+}
+
+/// The proportional face for numbers that change while they are on screen. [`Canvas`](crate::canvas::Canvas) gives
+/// each digit of text set in it the same width, so a clock or a percentage ticking over doesn't shift the words
+/// beside it, which a proportional "1" would.
+pub fn figures(size: f32) -> FontId {
+    FontId::new(size, figures_family())
+}
+
+/// Whether `font` is one of the [`figures`] faces.
+pub fn is_figures(font: &FontId) -> bool {
+    font.family == figures_family()
 }
 
 pub fn headline() -> FontId {
@@ -48,7 +62,7 @@ pub fn caption() -> FontId {
 }
 
 pub fn value() -> FontId {
-    mono(12.0)
+    figures(12.0)
 }
 
 /// Loads the system fonts, with egui's own fonts kept behind them as fallbacks.
@@ -62,6 +76,7 @@ pub fn install(ctx: &egui::Context) {
     let semibold = register(&mut defs, "ui-semibold", &fonts.semibold).or_else(|| regular.clone());
     let mono = register(&mut defs, "ui-mono", &fonts.mono);
 
+    defs.families.insert(figures_family(), with_fallbacks(regular.clone(), &text_fallbacks));
     defs.families.insert(FontFamily::Proportional, with_fallbacks(regular, &text_fallbacks));
     defs.families.insert(semibold_family(), with_fallbacks(semibold, &text_fallbacks));
     defs.families.insert(FontFamily::Monospace, with_fallbacks(mono, &mono_fallbacks));
@@ -70,6 +85,10 @@ pub fn install(ctx: &egui::Context) {
 
 fn semibold_family() -> FontFamily {
     FontFamily::Name(SEMIBOLD_FAMILY.into())
+}
+
+fn figures_family() -> FontFamily {
+    FontFamily::Name(FIGURES_FAMILY.into())
 }
 
 fn family_members(defs: &FontDefinitions, family: &FontFamily) -> Vec<String> {
@@ -114,7 +133,8 @@ mod tests {
         assert_eq!(body(), FontId::new(13.0, FontFamily::Proportional));
         assert_eq!(headline(), FontId::new(13.0, semibold.clone()));
         assert_eq!(section(), FontId::new(11.0, semibold));
-        assert_eq!(value(), FontId::new(12.0, FontFamily::Monospace));
+        assert_eq!(value(), FontId::new(12.0, figures_family()));
+        assert!(is_figures(&value()) && is_figures(&figures(18.0)) && !is_figures(&body()) && !is_figures(&mono(12.0)));
         assert_eq!([callout().size, subheadline().size, caption().size], [12.0, 11.0, 10.0]);
         assert_eq!(regular(9.5).family, FontFamily::Proportional);
     }
@@ -168,7 +188,7 @@ mod tests {
         install(&ctx);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let families = ui.ctx().fonts(|fonts| fonts.definitions().families.clone());
-            for family in [FontFamily::Proportional, FontFamily::Monospace, semibold_family()] {
+            for family in [FontFamily::Proportional, FontFamily::Monospace, semibold_family(), figures_family()] {
                 assert!(families.get(&family).is_some_and(|members| !members.is_empty()), "{family:?}");
             }
         });

@@ -70,11 +70,13 @@ impl Slider {
         if let Some(reading) = self.level.filter(|_| lit > 0.0) {
             meter::paint(canvas, rect, rect.width(), reading, rect.width(), Tint::LEVEL.faded(TRACK_GLOW * lit));
         }
-        if shown > 0.0 {
-            self.paint_fill(canvas, rect, shown);
+        // The fill and the icon on it ease in and out as the level reaches zero, rather than flipping.
+        let filled = animate(ui, id.with("filled"), shown > 0.0);
+        if shown > 0.0 || filled > 0.001 {
+            self.paint_fill(canvas, rect, shown, filled);
         }
         if let Some(g) = self.leading {
-            self.paint_leading(canvas, rect, g, shown > 0.0);
+            self.paint_leading(canvas, rect, g, filled);
         }
         SliderResponse { response, changed }
     }
@@ -87,23 +89,30 @@ impl Slider {
         (notches != 0.0).then(|| (self.value + notches * 0.02).clamp(0.0, 1.0)) // 2% per wheel notch
     }
 
-    fn paint_fill(&self, canvas: &mut Canvas, rect: Rect, shown: f32) {
+    fn paint_fill(&self, canvas: &mut Canvas, rect: Rect, shown: f32, filled: f32) {
         let h = rect.height();
         let fill_w = (rect.width() * shown).max(h);
         let dimmed = self.dimmed.clamp(0.0, 1.0);
-        canvas.rect(Rect::from_min_size(rect.min, vec2(fill_w, h)), h * 0.5, white(lerp(0.92, 0.32, dimmed)));
+        let fill = white(lerp(0.92, 0.32, dimmed)).gamma_multiply(filled);
+        canvas.rect(Rect::from_min_size(rect.min, vec2(fill_w, h)), h * 0.5, fill);
         if let Some(reading) = self.level.filter(|_| dimmed < 1.0) {
-            meter::paint(canvas, rect, rect.width(), reading, fill_w, Tint::LEVEL.faded(1.0 - dimmed));
+            meter::paint(canvas, rect, rect.width(), reading, fill_w, Tint::LEVEL.faded((1.0 - dimmed) * filled));
         }
     }
 
-    fn paint_leading(&self, canvas: &mut Canvas, rect: Rect, g: Glyph, on_fill: bool) {
+    /// `filled` is how far the fill has come in under the icon, from 0 (clear) to 1.
+    fn paint_leading(&self, canvas: &mut Canvas, rect: Rect, g: Glyph, filled: f32) {
         let radius = rect.height() * 0.5;
         let center = pos2(rect.left() + radius, rect.center().y);
-        let dimmed = self.dimmed.clamp(0.0, 1.0);
-        let tint = if on_fill { color::mix(Color32::from_black_alpha(165), white(0.75), dimmed) } else { white(0.75) };
+        let tint = leading_tint(self.dimmed.clamp(0.0, 1.0), filled);
         glyph::paint(canvas, g, center, rect.height() * 0.52, tint);
     }
+}
+
+/// The icon's color: pale on the bare track, dark on a bright fill, and pale again when the fill is dimmed.
+fn leading_tint(dimmed: f32, filled: f32) -> Color32 {
+    let on_fill = color::mix(Color32::from_black_alpha(165), white(0.75), dimmed);
+    color::mix(white(0.75), on_fill, filled)
 }
 
 pub fn device_row(
@@ -226,6 +235,52 @@ mod tests {
         assert_eq!(thin.track(area, 0.0), Rect::from_min_size(pos2(0.0, 14.0), vec2(100.0, 14.0)));
         assert_eq!(thin.track(area, 1.0).height(), 18.0);
         assert_eq!(Thickness { rest: 30.0, hover: 40.0 }.track(area, 0.5), area);
+    }
+
+    #[test]
+    fn icon_tint_crosses_over_instead_of_flipping() {
+        let (bare, full) = (leading_tint(0.0, 0.0), leading_tint(0.0, 1.0));
+        assert_eq!(bare, white(0.75), "pale on the empty track");
+        assert!(full.r() < 40, "dark on a bright fill: {full:?}");
+        let half = leading_tint(0.0, 0.5);
+        assert!(half.r() > full.r() && half.r() < bare.r(), "{half:?} sits between {full:?} and {bare:?}");
+        assert_eq!(leading_tint(1.0, 1.0), white(0.75), "a dimmed fill leaves the icon pale");
+    }
+
+    /// The fill's alpha (None when it isn't painted) on each frame of a slider whose level goes `to`, 30 ms apart.
+    fn fill_through(from: f32, to: f32, frames: usize) -> Vec<Option<u8>> {
+        let ctx = egui::Context::default();
+        let slider = |value| Slider { value, level: None, leading: None, dimmed: 0.0, enabled: true, thickness: None };
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(120.0, 24.0));
+        let mut alphas = Vec::new();
+        for frame in 0..frames {
+            let input = egui::RawInput { time: Some(frame as f64 * 0.03), ..Default::default() };
+            let value = if frame == 0 { from } else { to };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut canvas = Canvas::new(ui.painter());
+                slider(value).show(ui, &mut canvas, area, Id::new("slider"));
+                let fill = canvas.shapes.iter().rev().find_map(|shape| match shape {
+                    egui::Shape::Rect(rect) if rect.rect.height() == 24.0 && rect.fill.a() > 0 => Some(rect.fill.a()),
+                    _ => None,
+                });
+                alphas.push(fill);
+            });
+            output.textures_delta.clear();
+        }
+        alphas
+    }
+
+    #[test]
+    fn fill_fades_out_at_zero_and_in_again() {
+        let out = fill_through(0.5, 0.0, 8);
+        assert!(out[0].is_some_and(|a| a > 200), "{out:?}");
+        let mid = out[1].expect("still fading on the next frame");
+        assert!(mid < out[0].unwrap() && mid > 0, "{out:?}");
+        assert_eq!(out[7], None, "gone once it has faded: {out:?}");
+        let back = fill_through(0.0, 0.4, 8);
+        assert_eq!(back[0], None);
+        assert!(back[1].is_some_and(|a| a > 0 && a < 200), "eases in rather than popping: {back:?}");
+        assert!(back[7].is_some_and(|a| a > 200), "{back:?}");
     }
 
     fn with_canvas(check: impl Fn(&Canvas)) {

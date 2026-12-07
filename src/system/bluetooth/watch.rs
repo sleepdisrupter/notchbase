@@ -1,6 +1,6 @@
 //! The Bluetooth thread: it polls the connected devices and queues the changes for the app.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::imp::Scanner;
 use super::tracker::Tracker;
@@ -8,7 +8,6 @@ use super::{Change, Device};
 use crate::poll::{Outbox, Shift, Worker};
 
 const THREAD: &str = "notchbase-bluetooth";
-const NAP: Duration = Duration::from_millis(100);
 
 pub struct Bluetooth {
     worker: Worker<Outbox<Change>>,
@@ -16,7 +15,7 @@ pub struct Bluetooth {
 
 impl Bluetooth {
     pub fn start() -> Self {
-        Self { worker: Worker::start(THREAD, NAP, Outbox::default(), watch) }
+        Self { worker: Worker::start(THREAD, Outbox::default(), watch) }
     }
 
     pub fn take_changes(&self) -> Vec<Change> {
@@ -34,7 +33,7 @@ fn watch(shift: &Shift<Outbox<Change>>) {
                 shift.state().extend(changes);
             }
         }
-        shift.nap_until(Instant::now() + crate::config::current().bluetooth.poll(), |_| false);
+        shift.wait(shift.checkpoint(), Some(Instant::now() + crate::config::current().bluetooth.poll()));
     }
 }
 
@@ -61,6 +60,7 @@ fn changes(
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::time::Duration;
 
     use super::*;
     use crate::system::bluetooth::DeviceKind;

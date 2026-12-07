@@ -2181,6 +2181,7 @@ dependencies = [
  "camera-mic",
  "color-picker",
  "dictation",
+ "dispatch2",
  "downloads",
  "egui",
  "egui-winit",
@@ -2215,6 +2216,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-media",
+ "objc2-core-video",
  "objc2-event-kit",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
@@ -2231,6 +2233,7 @@ dependencies = [
  "symphonia",
  "sysinfo",
  "timer",
+ "toml_edit",
  "ureq",
  "wasmi",
  "windows",
@@ -4037,6 +4040,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
@@ -4048,6 +4052,12 @@ checksum = "1d38ac1cf9b95face32296c0a3ede1fdc270627c9d9c02a7274dd6d960dc4d56"
 dependencies = [
  "winnow",
 ]
+
+[[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tracing"

@@ -5,8 +5,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use egui::{Align2, Color32, Id, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Vec2, pos2, vec2};
 
 use crate::bridge::{Action, Activity, VideoLive, VideoStage};
-use crate::notch::Notch;
 use crate::notch::geometry::Silhouette;
+use crate::notch::{Notch, crossfade};
 use crate::platform::Style;
 use crate::ui::canvas::{Canvas, fade, scale_about};
 use crate::ui::color::{self, label, secondary_label, white};
@@ -34,7 +34,10 @@ const GLOW_PERIOD: f32 = 1.3;
 const FILL: SpringConfig = SpringConfig::new(0.55, 1.0);
 const POP: SpringConfig = SpringConfig::new(0.42, 0.62);
 const WORDS_MOST: f32 = 150.0;
-const TITLE_MOST: usize = 26;
+/// The widest a title gets in the ear before it ends in an ellipsis.
+const TITLE_ROOM: f32 = 170.0;
+const CANCEL_FILL: f32 = 0.14;
+const CANCEL_FILL_HOVER: f32 = 0.24;
 const WORD_GAP: f32 = 7.0;
 const CANCEL: f32 = 20.0;
 const CANCEL_GAP: f32 = 8.0;
@@ -165,14 +168,33 @@ pub(in crate::notch) fn trailing_width(canvas: &Canvas) -> f32 {
 }
 
 pub(in crate::notch) fn paint_trailing(canvas: &mut Canvas, live: &VideoLive, look: Look, right_center: Pos2) {
+    let swapped = crossfade::swap(canvas.painter().ctx(), Id::new(("notchbase.video.words", live.id)), &live.stage);
+    if let Some((old, shown)) = swapped.leaving {
+        let (text, tone) = words(old, look.share);
+        canvas.text(right_center, Align2::RIGHT_CENTER, text, words_font(old), tone.gamma_multiply(shown));
+    }
     let (text, tone) = words(live.stage, look.share);
+    let tone = tone.gamma_multiply(swapped.incoming);
     canvas.text(right_center, Align2::RIGHT_CENTER, text, words_font(live.stage), tone);
 }
 
+/// The mark for the stage the download is in. A change of stage fades the old mark out as the new one comes in.
 pub(in crate::notch) fn paint_leading(canvas: &mut Canvas, live: &VideoLive, look: Look, center: Pos2, seconds: f32) {
+    let swapped = crossfade::swap(canvas.painter().ctx(), Id::new(("notchbase.video.mark", live.id)), &live.stage);
+    if let Some((old, shown)) = swapped.leaving {
+        let mark = canvas.mark();
+        paint_stage(canvas, live, old, look, center, seconds);
+        canvas.since(mark).iter_mut().for_each(|shape| fade(shape, shown));
+    }
+    let mark = canvas.mark();
+    paint_stage(canvas, live, live.stage, look, center, seconds);
+    canvas.since(mark).iter_mut().for_each(|shape| fade(shape, swapped.incoming));
+}
+
+fn paint_stage(canvas: &mut Canvas, live: &VideoLive, stage: VideoStage, look: Look, center: Pos2, seconds: f32) {
     let tint = tint(live.site);
     let glow = 0.5 + 0.5 * (seconds * TAU / GLOW_PERIOD).sin();
-    match live.stage {
+    match stage {
         VideoStage::Failed => glyph::paint(canvas, Glyph::Exclamation, center, FAILED, color::RED),
         VideoStage::Saved => {
             let landed = smoothstep(0.0, 0.6, look.done);
@@ -206,7 +228,7 @@ pub(in crate::notch) fn paint_leading(canvas: &mut Canvas, live: &VideoLive, loo
 }
 
 fn kind_mark(canvas: &mut Canvas, live: &VideoLive, center: Pos2, tint: Color32) {
-    let ink = color::mix(tint, Color32::WHITE, 0.25);
+    let ink = color::mix(tint, color::PEARL, 0.25);
     if live.audio {
         glyph::paint(canvas, Glyph::Note, center, NOTE, ink);
     } else {
@@ -229,7 +251,7 @@ fn arc(canvas: &mut Canvas, center: Pos2, share: f32, tint: Color32, glow: f32) 
     }
     let tip = at(center, share);
     canvas.circle(tip, TIP + HALO * glow, tint.gamma_multiply(0.16 + 0.16 * glow));
-    canvas.circle(tip, TIP, color::mix(tint, Color32::WHITE, 0.45));
+    canvas.circle(tip, TIP, color::mix(tint, color::PEARL, 0.45));
 }
 
 fn comet(canvas: &mut Canvas, center: Pos2, seconds: f32, tint: Color32) {
@@ -239,7 +261,7 @@ fn comet(canvas: &mut Canvas, center: Pos2, seconds: f32, tint: Color32) {
         let piece = vec![at(center, head - COMET * (1.0 - from)), at(center, head - COMET * (1.0 - to))];
         canvas.add(Shape::line(piece, Stroke::new(WIDTH, tint.gamma_multiply(to * to))));
     }
-    canvas.circle(at(center, head), WIDTH * 0.5, color::mix(tint, Color32::WHITE, 0.35));
+    canvas.circle(at(center, head), WIDTH * 0.5, color::mix(tint, color::PEARL, 0.35));
 }
 
 pub(in crate::notch) struct Opened {
@@ -256,7 +278,8 @@ pub(in crate::notch) struct Ear<'a> {
 }
 
 pub(in crate::notch) fn open(ui: &egui::Ui, canvas: &mut Canvas, ear: &Ear<'_>, shown: bool, input: bool) -> Opened {
-    let title = shortened(if ear.live.title.is_empty() { ear.live.site.name() } else { &ear.live.title });
+    let title = if ear.live.title.is_empty() { ear.live.site.name() } else { &ear.live.title };
+    let title = controls::truncate(canvas, title, font::headline(), TITLE_ROOM);
     let detail = match ear.live.stage {
         VideoStage::Downloading if ear.live.detail.is_empty() => words(ear.live.stage, ear.look.share).0,
         VideoStage::Downloading => format!("{} \u{b7} {}", words(ear.live.stage, ear.look.share).0, ear.live.detail),
@@ -277,29 +300,42 @@ pub(in crate::notch) fn open(ui: &egui::Ui, canvas: &mut Canvas, ear: &Ear<'_>, 
     if cancellable(ear.live) {
         let center = pos2(end + ear.sign * (CANCEL_GAP + CANCEL * 0.5), ear.y);
         end = center.x + ear.sign * CANCEL * 0.5;
-        if shown && cancel(ui, canvas, center, Id::new(("notchbase.video.cancel", ear.live.id)), input) {
+        if shown && cancel(ui, canvas, center, Id::new(("notchbase.video.cancel", ear.live.id)), (Ground::Notch, input))
+        {
             action = Some(Action::CancelVideo(ear.live.id));
         }
     }
     Opened { end, action }
 }
 
-pub(in crate::notch) fn cancel(ui: &egui::Ui, canvas: &mut Canvas, center: Pos2, id: Id, input: bool) -> bool {
+/// Where a cancel button sits: on the closed notch, which is black all through, or on the open panel's glass.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::notch) enum Ground {
+    Notch,
+    Panel,
+}
+
+pub(in crate::notch) fn cancel(
+    ui: &egui::Ui,
+    canvas: &mut Canvas,
+    center: Pos2,
+    id: Id,
+    (ground, input): (Ground, bool),
+) -> bool {
     let rect = Rect::from_center_size(center, Vec2::splat(CANCEL));
     let response = input.then(|| ui.interact(rect, id, Sense::click()));
     let hover = controls::animate(ui, id.with("hover"), response.as_ref().is_some_and(Response::hovered));
-    let down = response.as_ref().is_some_and(Response::is_pointer_button_down_on);
-    let drawn = if down { rect.shrink(PRESS_INSET) } else { rect };
-    glass::paint(canvas, drawn, drawn.height() * 0.5, Glass::lerp(Glass::CONTROL, Glass::TILE_HOVER, hover));
-    glyph::paint(canvas, Glyph::Xmark, drawn.center(), CROSS, color::mix(label(), Color32::WHITE, hover));
-    response.is_some_and(|r| r.clicked())
-}
-
-fn shortened(title: &str) -> String {
-    match title.char_indices().nth(TITLE_MOST) {
-        Some((at, _)) => format!("{}\u{2026}", title[..at].trim_end()),
-        None => title.to_owned(),
+    let down =
+        controls::animate(ui, id.with("down"), response.as_ref().is_some_and(Response::is_pointer_button_down_on));
+    let drawn = rect.shrink(PRESS_INSET * down);
+    match ground {
+        Ground::Notch => canvas.rect(drawn, drawn.height() * 0.5, white(lerp(CANCEL_FILL, CANCEL_FILL_HOVER, hover))),
+        Ground::Panel => {
+            glass::paint(canvas, drawn, drawn.height() * 0.5, Glass::lerp(Glass::CONTROL, Glass::TILE_HOVER, hover))
+        }
     }
+    glyph::paint(canvas, Glyph::Xmark, drawn.center(), CROSS, color::mix(label(), color::PEARL, hover));
+    response.is_some_and(|r| r.clicked())
 }
 
 fn rim(body: Rect, radius: f32) -> Vec<(Pos2, f32)> {
@@ -346,7 +382,7 @@ fn paint_rim(painter: &Painter, body: Rect, radius: f32, share: f32, tint: Color
     for (width, strength) in RIM_GLOWS {
         painter.add(Shape::line(lit.clone(), Stroke::new(width, tint.gamma_multiply(strength * alpha))));
     }
-    let core = color::mix(tint, Color32::WHITE, 0.3).gamma_multiply(alpha);
+    let core = color::mix(tint, color::PEARL, 0.3).gamma_multiply(alpha);
     painter.add(Shape::line(lit, Stroke::new(RIM_CORE, core)));
     painter.circle_filled(first, RIM_CORE * 0.5, core);
     let sweep = (seconds / SHEEN_PERIOD).fract() * (1.0 + SHEEN_LENGTH) - SHEEN_LENGTH;
@@ -354,11 +390,11 @@ fn paint_rim(painter: &Painter, body: Rect, radius: f32, share: f32, tint: Color
         let (a, b) = (step as f32 / SHEEN_STEPS as f32, (step + 1) as f32 / SHEEN_STEPS as f32);
         let piece = stretch(&path, (sweep + SHEEN_LENGTH * a) * share, (sweep + SHEEN_LENGTH * b) * share);
         let bright = (PI * (a + b) * 0.5).sin();
-        painter.add(Shape::line(piece, Stroke::new(RIM_CORE, Color32::WHITE.gamma_multiply(0.55 * bright * alpha))));
+        painter.add(Shape::line(piece, Stroke::new(RIM_CORE, color::PEARL.gamma_multiply(0.55 * bright * alpha))));
     }
     let pulse = 0.5 + 0.5 * (seconds * TAU / GLOW_PERIOD).sin();
     painter.circle_filled(head, RIM_HEAD + 2.6 * pulse, tint.gamma_multiply((0.18 + 0.14 * pulse) * alpha));
-    painter.circle_filled(head, RIM_HEAD, color::mix(tint, Color32::WHITE, 0.6).gamma_multiply(alpha));
+    painter.circle_filled(head, RIM_HEAD, color::mix(tint, color::PEARL, 0.6).gamma_multiply(alpha));
 }
 
 impl Notch {
@@ -475,13 +511,119 @@ mod tests {
         assert!(!n.video_moving());
     }
 
+    /// Runs one frame at `time`, paints with `paint` and gives back the shapes.
+    fn frame(ctx: &egui::Context, time: f64, mut paint: impl FnMut(&egui::Ui, &mut Canvas)) -> Vec<Shape> {
+        let mut shapes = Vec::new();
+        let input = egui::RawInput { time: Some(time), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            let mut canvas = Canvas::new(ui.painter());
+            paint(ui, &mut canvas);
+            shapes = canvas.shapes;
+        });
+        output.textures_delta.clear();
+        shapes
+    }
+
+    fn fonts() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::ui::font::install(&ctx);
+        ctx
+    }
+
+    /// Every word drawn with how opaque it is, and how wide.
+    fn words_drawn(shapes: &[Shape]) -> Vec<(String, u8, f32)> {
+        let word = |shape: &Shape| match shape {
+            Shape::Text(text) => {
+                let alpha = text.galley.job.sections[0].format.color.a();
+                Some((text.galley.text().to_owned(), alpha, text.galley.size().x))
+            }
+            _ => None,
+        };
+        shapes.iter().filter_map(word).collect()
+    }
+
+    /// Meshes as big as a cancel button: glass slabs.
+    fn slabs(shapes: &[Shape]) -> usize {
+        let big =
+            |shape: &&Shape| matches!(shape, Shape::Mesh(_)) && shape.visual_bounding_rect().width() >= CANCEL * 0.9;
+        shapes.iter().filter(big).count()
+    }
+
+    #[test]
+    fn stage_words_fade_into_each_other() {
+        let ctx = fonts();
+        let look = Look { share: 0.42, done: 0.0 };
+        let at = pos2(100.0, 10.0);
+        let paint =
+            |stage| move |_: &egui::Ui, canvas: &mut Canvas| paint_trailing(canvas, &video(stage, 0.42), look, at);
+        let first = words_drawn(&frame(&ctx, 1.0, paint(VideoStage::Finding)));
+        assert_eq!(first.iter().map(|(word, ..)| word.as_str()).collect::<Vec<_>>(), ["Finding"]);
+        let change = words_drawn(&frame(&ctx, 1.02, paint(VideoStage::Downloading)));
+        let seen = |words: &[(String, u8, f32)], text: &str| words.iter().find(|(word, ..)| word == text).map(|w| w.1);
+        assert!(
+            seen(&change, "Finding") >= Some(100),
+            "the old word is still there on the frame it changes: {change:?}"
+        );
+        assert!(seen(&change, "42%") < Some(20), "and the new one has not shown up yet: {change:?}");
+        let done = words_drawn(&frame(&ctx, 1.5, paint(VideoStage::Downloading)));
+        assert_eq!(done.len(), 1, "{done:?}");
+        assert!(done[0].1 >= 200, "{done:?}");
+    }
+
+    #[test]
+    fn stage_marks_fade_into_each_other() {
+        let ctx = fonts();
+        let look = Look { share: 0.42, done: 0.0 };
+        let paint = |stage| {
+            move |_: &egui::Ui, canvas: &mut Canvas| {
+                paint_leading(canvas, &video(stage, 0.42), look, pos2(20.0, 10.0), 0.0)
+            }
+        };
+        let alone = frame(&ctx, 1.0, paint(VideoStage::Finding)).len();
+        let changing = frame(&ctx, 1.02, paint(VideoStage::Downloading)).len();
+        let settled = frame(&ctx, 1.5, paint(VideoStage::Downloading)).len();
+        assert!(changing > settled, "both marks are drawn while it changes: {changing} against {settled}");
+        assert!(alone > 0 && settled > 0);
+    }
+
+    #[test]
+    fn ear_cancel_is_flat_on_the_notch_and_glass_on_the_panel() {
+        let ctx = fonts();
+        let cancel_on = |ground| {
+            frame(&ctx, 1.0, move |ui, canvas| {
+                cancel(ui, canvas, pos2(40.0, 10.0), Id::new("cancel"), (ground, false));
+            })
+        };
+        assert_eq!(slabs(&cancel_on(Ground::Notch)), 0, "the closed notch has no glass in it");
+        assert!(slabs(&cancel_on(Ground::Panel)) > 0, "the open panel keeps its glass");
+        let flat = cancel_on(Ground::Notch);
+        let Shape::Rect(button) = &flat[0] else { panic!("a flat button") };
+        assert_eq!(button.fill, white(CANCEL_FILL));
+    }
+
+    #[test]
+    fn ear_title_is_cut_by_its_width() {
+        let ctx = fonts();
+        let title = |text: &str| {
+            let live = VideoLive { title: text.into(), ..video(VideoStage::Downloading, 0.3) };
+            let ear = Ear { live: &live, look: Look::default(), start: 0.0, sign: 1.0, y: 10.0 };
+            let shapes = frame(&ctx, 1.0, |ui, canvas| {
+                open(ui, canvas, &ear, true, false);
+            });
+            words_drawn(&shapes).into_iter().next().expect("the title")
+        };
+        let wide = title(&"W".repeat(30));
+        assert!(wide.0.ends_with('\u{2026}') && wide.2 <= TITLE_ROOM + 0.5, "{wide:?} is too wide for the ear");
+        let narrow = "i".repeat(40);
+        assert_eq!(title(&narrow).0, narrow, "narrow letters keep all their room, forty of them");
+    }
+
     #[test]
     fn camera_words_stay_short() {
         assert_eq!(words(VideoStage::Downloading, 0.427).0, "42%");
         for stage in STAGES {
             assert!(words(stage, 1.0).0.chars().count() <= 7);
         }
-        assert_eq!(shortened("A very long title that keeps going and going"), "A very long title that kee\u{2026}");
         assert!(continuous(&video(VideoStage::Joining, 1.0)) && !continuous(&video(VideoStage::Saved, 1.0)));
     }
 

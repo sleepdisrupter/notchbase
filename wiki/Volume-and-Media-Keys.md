@@ -2,7 +2,7 @@
 
 With the **Volume indicator** setting on (`volume.indicator` in `config.json`, on by default), notchbase replaces the system's volume popup (and, while music is playing, the media popup) with the notch. It intercepts the volume and media keys, applies the change itself, and shows the level in the notch. It also notices volume changes made anywhere else (the menu bar, the taskbar flyout, another app) and shows those too. `src/system/volume` does the key handling and watching; the indicator is drawn by the notch.
 
-On macOS the same service also takes the **brightness keys** when the **Brightness indicator** setting is on (`brightness.indicator`, on by default); see [Brightness keys](#brightness-keys).
+On macOS the same service also takes the **brightness keys**, and on Windows the indicator shows when the brightness changes (see [Brightness keys](#brightness-keys)), when the **Brightness indicator** setting is on (`brightness.indicator`, on by default); see [Brightness keys](#brightness-keys).
 
 ## The service (`system/volume/watch.rs`)
 
@@ -58,13 +58,21 @@ A step rounds the current level to the step grid first, so the volume always lan
 
 ## Brightness keys
 
-macOS only (`brightness::SUPPORTED`); the Settings row is hidden elsewhere. Windows never delivers the brightness keys to a keyboard hook, so there is nothing to take there.
+macOS and Windows (`brightness::SUPPORTED`); the Settings row is hidden elsewhere. They work differently, because Windows never delivers the brightness keys to a keyboard hook (there is no virtual-key code for them: the laptop's firmware and display driver handle them), so there is nothing to take there. On a Mac notchbase takes the keys and sets the level; on Windows it only **listens** and shows the indicator after Windows has changed the level.
 
 **Keys.** The brightness keys are `NSSystemDefined` aux control buttons too (codes 2 and 3), so the same event tap takes them. A press is swallowed, which keeps the system's brightness popup away, and the service steps the level itself.
 
 **Display** (`system/brightness/macos.rs`). `Display` reads and sets the level through the private DisplayServices framework (`DisplayServicesGetBrightness`, `DisplayServicesSetBrightness`), loaded with `dlopen` so a macOS without it only loses the feature. It adjusts the built-in display, or failing that the first active display `DisplayServicesCanChangeBrightness` accepts (an Apple display), and only one whose level can be read, and looks again every 500 ms so closing the lid or plugging a display in is followed. With no adjustable display the keys aren't claimed and keep their system behaviour.
 
 **Only key presses show.** Unlike the volume, brightness changed anywhere else (Control Center, System Settings, automatic brightness following the room) is not watched: the level drifts by itself all day and the indicator would keep popping up.
+
+## Brightness on Windows
+
+**Listening, not polling** (`system/brightness/changes.rs`). While the **Brightness indicator** setting is on, the app holds a `Changes` (`app/system/volume.rs`, started and dropped with the setting like the other watchers). It registers once with `PowerSettingRegisterNotification` for `GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS`, the brightness the *user* chose, which Windows updates when the Fn keys or a brightness slider change it. Windows then calls back on a thread of its own once per change with the new percentage; nothing runs between changes and no loop or timer is added. The app takes the level on its next frame (`sync_volume`, next to the Mac's key presses) and calls `Notch::show_brightness`. The ambient light sensor nudging the panel doesn't write that setting, so, as on the Mac, automatic brightness doesn't pop the indicator up all day.
+
+Registering makes Windows report the current level at once, which is not a change, so notifications in the first second are only remembered, and a level equal to the last one is ignored (`Observed`). A power-plan switch (plugging in the charger) can change the effective level and show the indicator once.
+
+**What it doesn't do.** Windows' own brightness flyout still appears, because the keys can't be swallowed, so the two show together. Notchbase never sets the brightness on Windows: there is no key press to turn into a level, so `Display` has nothing to do and no WMI (`WmiMonitorBrightnessMethods`) or DDC/CI (`SetMonitorBrightness`) code is shipped for it, and external monitors (which report no changes at all) are not covered. Nothing here has been run on a Windows computer yet; if a laptop's driver never sends the notification, the indicator stays quiet and the keys keep working as Windows has them.
 
 ## Other platforms
 
@@ -78,4 +86,4 @@ Every volume level change the service publishes is also broadcast to tools that 
 
 ## Tests
 
-`system/volume/steps.rs`, `system/volume/detector.rs` and `system/volume/tap.rs` test stepping on both platforms' grids (brightness included), unmuting, change detection on the same device (and that a change notchbase just made is not reported twice), and which keys are claimed. `system/volume/windows/keys.rs` tests the key map, leaving keys another hook consumed, and repeat handling. On Windows an ignored test reads the real output device and briefly installs the keyboard hook; run it deliberately (see [Building and Testing](Building-and-Testing.md#ignored-tests)). On macOS an ignored test in `system/brightness/macos.rs` reads the real display brightness and writes the same level back.
+`system/volume/steps.rs`, `system/volume/detector.rs` and `system/volume/tap.rs` test stepping on both platforms' grids (brightness included), unmuting, change detection on the same device (and that a change notchbase just made is not reported twice), and which keys are claimed. `system/volume/windows/keys.rs` tests the key map, leaving keys another hook consumed, and repeat handling. On Windows an ignored test reads the real output device and briefly installs the keyboard hook; run it deliberately (see [Building and Testing](Building-and-Testing.md#ignored-tests)). `system/brightness/changes.rs` tests the change filter (the level reported at registration is not a change, repeats are ignored, only 0 to 100 is a level) on every system. On macOS an ignored test in `system/brightness/macos.rs` reads the real display brightness and writes the same level back.

@@ -1,0 +1,7 @@
+{
+  // Devin CLI
+  "model": "swe-1",
+  "permissions": {
+    "allow": ["Exec(git status)"]
+  }
+}

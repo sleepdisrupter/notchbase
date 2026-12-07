@@ -49,6 +49,9 @@ pub(super) fn load(file: &Path) -> Result<Doc, String> {
 
 pub(super) fn save(file: &Path, root: &Map<String, Value>, doc: &Doc) -> Result<(), String> {
     let target = resolve(file);
+    if let Some(parent) = target.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|error| format!("Couldn't create {}: {error}", parent.display()))?;
+    }
     let mut text = serde_json::to_string_pretty(root).map_err(|error| error.to_string())?;
     if doc.newline {
         text.push('\n');
@@ -121,4 +124,28 @@ fn replace(temp: &Path, file: &Path) -> std::io::Result<()> {
             outcome => return outcome,
         }
     }
+}
+
+/// Writes a file that only its owner may read, through a temporary file that's renamed into place.
+pub(in crate::assistant) fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temp = sibling(file, TEMP_SUFFIX);
+    let _ = fs::remove_file(&temp);
+    let written = write_owned(&temp, bytes).and_then(|()| replace(&temp, file));
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written
+}
+
+fn write_owned(temp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut out = options.open(temp)?;
+    out.write_all(bytes)?;
+    out.sync_all()
 }

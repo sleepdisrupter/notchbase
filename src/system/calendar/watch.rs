@@ -1,147 +1,186 @@
-//! The calendar thread. It reads events around now every 30 seconds, sooner when poked, and makes the edits it gets.
+//! Reads the calendar when EventKit changes or a tool asks for another range or makes an edit.
 
+#[cfg(target_os = "macos")]
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
-use notchbase_sdk::now_ms;
 use notchbase_sdk::protocol::CalendarFeed;
 
 use super::change::Change;
-use super::imp::Store;
-use super::window;
-use crate::poll::{Latest, Outbox, Shift, Worker, lock};
-
-const THREAD: &str = "notchbase-calendar";
-const POLL: Duration = Duration::from_secs(30);
-const ASKING: Duration = Duration::from_secs(1);
-const NAP: Duration = Duration::from_millis(100);
+use crate::poll::{Latest, Outbox};
 
 #[derive(Default)]
 struct Shared {
     latest: Latest<CalendarFeed>,
-    changes: Outbox<Change>,
     problems: Outbox<String>,
+    #[cfg(target_os = "macos")]
+    changes: Outbox<Change>,
+    #[cfg(target_os = "macos")]
     reach: Mutex<Option<[u64; 2]>>,
-    poked: AtomicBool,
-}
-
-impl Shared {
-    fn stirred(&self) -> bool {
-        self.poked.load(Ordering::Relaxed) || !self.changes.is_empty()
-    }
 }
 
 pub struct SystemCalendar {
-    worker: Worker<Shared>,
+    #[cfg(target_os = "macos")]
+    worker: crate::poll::Worker<Shared>,
+    #[cfg(not(target_os = "macos"))]
+    shared: Shared,
 }
 
 impl SystemCalendar {
     pub fn start() -> Self {
-        Self { worker: Worker::start(THREAD, NAP, Shared::default(), watch) }
-    }
-
-    pub fn take(&self) -> Option<CalendarFeed> {
-        self.worker.state().latest.take()
-    }
-
-    pub fn change(&self, change: Change) {
-        self.worker.state().changes.push(change);
-    }
-
-    pub fn reach(&self, range: Option<[u64; 2]>) {
-        let shared = self.worker.state();
-        let mut reach = lock(&shared.reach);
-        if *reach != range {
-            *reach = range;
-            shared.poked.store(true, Ordering::Relaxed);
+        #[cfg(target_os = "macos")]
+        {
+            Self { worker: crate::poll::Worker::start("notchbase-calendar", Shared::default(), mac::watch) }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let shared = Shared::default();
+            shared.latest.publish(CalendarFeed::Unavailable);
+            Self { shared }
         }
     }
 
+    fn shared(&self) -> &Shared {
+        #[cfg(target_os = "macos")]
+        {
+            self.worker.state()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            &self.shared
+        }
+    }
+
+    pub fn take(&self) -> Option<CalendarFeed> {
+        self.shared().latest.take()
+    }
+
+    pub fn change(&self, change: Change) {
+        #[cfg(target_os = "macos")]
+        {
+            self.shared().changes.push(change);
+            self.worker.wake();
+        }
+        #[cfg(not(target_os = "macos"))]
+        if let Err(error) = change.apply(&mut super::imp::Store) {
+            self.shared().problems.push(error);
+        }
+    }
+
+    pub fn reach(&self, range: Option<[u64; 2]>) {
+        #[cfg(target_os = "macos")]
+        {
+            if mac::set_reach(self.shared(), range) {
+                self.worker.wake();
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = range;
+    }
+
     pub fn take_problems(&self) -> Vec<String> {
-        self.worker.state().problems.take_all()
+        self.shared().problems.take_all()
     }
 }
 
-fn watch(shift: &Shift<Shared>) {
-    let shared = shift.state();
-    let mut store = Store::new();
-    while shift.on_duty() {
-        let changes = shared.changes.take_all();
-        let problems: Vec<String> = changes.iter().filter_map(|change| change.apply(&mut store).err()).collect();
-        shared.problems.extend(problems);
-        shared.poked.store(false, Ordering::Relaxed);
-        let (from, to) = window::around(now_ms(), *lock(&shared.reach));
-        let feed = store.feed(from, to);
-        let wait = if feed == CalendarFeed::Waiting { ASKING } else { POLL };
-        shared.latest.publish(feed);
-        shift.nap_until(Instant::now() + wait, Shared::stirred);
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::time::{Duration, Instant};
+
+    use notchbase_sdk::now_ms;
+    use objc2::rc::autoreleasepool;
+    use objc2_event_kit::EKEventStoreChangedNotification;
+    use objc2_foundation::NSNotificationCenter;
+
+    use super::{CalendarFeed, Shared};
+    use crate::poll::{Observation, Shift, lock};
+    use crate::system::calendar::{imp::Store, window};
+
+    const ASKING: Duration = Duration::from_secs(1);
+    const DENIED: Duration = Duration::from_secs(30);
+    // Even without edits, extend the rolling range so future events enter the feed.
+    const EXTEND_WINDOW: Duration = Duration::from_secs(60 * 60);
+
+    pub(super) fn set_reach(shared: &Shared, range: Option<[u64; 2]>) -> bool {
+        let mut reach = lock(&shared.reach);
+        std::mem::replace(&mut *reach, range) != range
+    }
+
+    pub(super) fn watch(shift: &Shift<Shared>) {
+        let _observer = autoreleasepool(|_| {
+            Observation::new(
+                &NSNotificationCenter::defaultCenter(),
+                unsafe { EKEventStoreChangedNotification },
+                shift.waker(),
+            )
+        });
+        let mut store = autoreleasepool(|_| Store::new());
+        let shared = shift.state();
+        while shift.on_duty() {
+            let checkpoint = shift.checkpoint();
+            let wait = autoreleasepool(|_| {
+                let changes = shared.changes.take_all();
+                if !changes.is_empty() {
+                    let problems: Vec<_> = changes.iter().filter_map(|change| change.apply(&mut store).err()).collect();
+                    shared.problems.extend(problems);
+                }
+                let (from, to) = window::around(now_ms(), *lock(&shared.reach));
+                let feed = store.feed(from, to);
+                let wait = refresh_after(&feed);
+                shared.latest.publish(feed);
+                wait
+            });
+            shift.wait(checkpoint, Some(Instant::now() + wait));
+        }
+    }
+
+    fn refresh_after(feed: &CalendarFeed) -> Duration {
+        match feed {
+            CalendarFeed::Waiting => ASKING,
+            CalendarFeed::Events { .. } => EXTEND_WINDOW,
+            _ => DENIED,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn only_a_changed_range_needs_a_refetch() {
+            let shared = Shared::default();
+            assert!(!set_reach(&shared, None));
+            assert!(set_reach(&shared, Some([1, 2])));
+            assert!(!set_reach(&shared, Some([1, 2])));
+            assert!(set_reach(&shared, None));
+        }
+
+        #[test]
+        fn events_refresh_for_the_rolling_window_and_permissions_get_shorter_retries() {
+            assert_eq!(refresh_after(&CalendarFeed::Waiting), ASKING);
+            assert_eq!(refresh_after(&CalendarFeed::Denied), DENIED);
+            assert_eq!(
+                refresh_after(&CalendarFeed::Events { events: Vec::new(), calendars: Vec::new() }),
+                EXTEND_WINDOW
+            );
+        }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use notchbase_sdk::protocol::EventDraft;
 
     use super::*;
 
-    const PATIENCE: Duration = Duration::from_secs(5);
-
-    fn eventually<T>(mut found: impl FnMut() -> Option<T>) -> Option<T> {
-        let deadline = Instant::now() + PATIENCE;
-        loop {
-            if let Some(value) = found() {
-                return Some(value);
-            }
-            if Instant::now() > deadline {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-
     #[test]
-    fn only_changes_and_reach_stir() {
-        let shared = Shared::default();
-        assert!(!shared.stirred());
-        shared.changes.push(Change::Delete("event".to_owned()));
-        assert!(shared.stirred());
-        shared.changes.take_all();
-        shared.poked.store(true, Ordering::Relaxed);
-        assert!(shared.stirred());
-    }
-
-    #[cfg_attr(target_os = "macos", ignore = "reads this computer's real calendars")]
-    #[test]
-    fn no_calendar_says_so_once() {
+    fn unavailable_calendar_has_no_worker_but_still_replies_to_edits() {
         let calendar = SystemCalendar::start();
-        assert_eq!(eventually(|| calendar.take()), Some(CalendarFeed::Unavailable));
+        assert_eq!(calendar.take(), Some(CalendarFeed::Unavailable));
         assert_eq!(calendar.take(), None);
-    }
-
-    #[cfg_attr(target_os = "macos", ignore = "edits this computer's real calendars")]
-    #[test]
-    fn failed_change_reports_at_once() {
-        let calendar = SystemCalendar::start();
-        eventually(|| calendar.take());
-        let asked = Instant::now();
+        calendar.reach(Some([1, 2]));
         calendar.change(Change::Delete("event".to_owned()));
         calendar.change(Change::Save(EventDraft::default()));
-        let problems = eventually(|| Some(calendar.take_problems()).filter(|problems| problems.len() == 2));
-        assert_eq!(problems.map(|problems| problems.len()), Some(2));
-        assert!(asked.elapsed() < POLL, "answered after {:?}", asked.elapsed());
-    }
-
-    #[test]
-    fn reach_pokes_only_when_it_moves() {
-        let calendar = SystemCalendar { worker: Worker::start("notchbase-test-reach", NAP, Shared::default(), |_| {}) };
-        let poked = || calendar.worker.state().poked.swap(false, Ordering::Relaxed);
-        calendar.reach(Some([1, 2]));
-        assert!(poked());
-        calendar.reach(Some([1, 2]));
-        assert!(!poked(), "the same reach again is no news");
-        calendar.reach(None);
-        assert!(poked());
-        assert_eq!(*lock(&calendar.worker.state().reach), None);
+        assert_eq!(calendar.take_problems(), ["Editing events needs Apple Calendar"; 2]);
+        assert!(calendar.take_problems().is_empty());
     }
 }

@@ -366,15 +366,39 @@ impl StatsConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AssistantConfig {
+    /// Turns the assistant features off for every agent at once.
     pub enabled: bool,
+    /// The agent that's on without an entry in `agents`, and the one whose plan usage the Stats page shows when
+    /// several are on. Holds "claude" or "chatgpt" (Codex) as it always has, or any other agent's key.
     pub provider: String,
     pub questions_in_notch: bool,
     pub progress_in_notch: bool,
+    /// One switch per agent, by its key. An agent with no entry here is on only when it is `provider`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub agents: BTreeMap<String, AgentConfig>,
 }
 
 impl Default for AssistantConfig {
     fn default() -> Self {
-        Self { enabled: true, provider: "claude".into(), questions_in_notch: true, progress_in_notch: true }
+        Self {
+            enabled: true,
+            provider: "claude".into(),
+            questions_in_notch: true,
+            progress_in_notch: true,
+            agents: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentConfig {
+    pub enabled: bool,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self { enabled: true }
     }
 }
 

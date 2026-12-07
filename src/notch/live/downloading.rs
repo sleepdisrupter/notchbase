@@ -10,7 +10,7 @@ use egui::{
 };
 
 use crate::bridge::{Action, Activity, VideoLive, VideoStage};
-use crate::notch::{Mode, Notch};
+use crate::notch::{Mode, Notch, crossfade};
 use crate::ui::canvas::{Canvas, fade};
 use crate::ui::color::{self, label, secondary_label, white};
 use crate::ui::glyph::{self, Glyph};
@@ -166,19 +166,58 @@ impl Notch {
             let cover = self.downloading.cover(ui.ctx(), &live);
             let text_right = paint_row(&mut canvas, &live, look, row, cover, seconds);
             let center = pos2(text_right + BUTTON_GAP + BUTTON * 0.5, row.center().y);
-            match live.stage {
-                _ if video::cancellable(&live) => {
-                    let id = Id::new(("notchbase.download.cancel", live.id));
-                    if video::cancel(ui, &mut canvas, center, id, input && shown > 0.9) {
-                        actions.push(Action::CancelVideo(live.id));
-                    }
-                }
-                VideoStage::Saved => glyph::paint(&mut canvas, Glyph::Checkmark, center, MARK, color::GREEN),
-                _ => glyph::paint(&mut canvas, Glyph::Exclamation, center, MARK + 4.0, color::RED),
+            let input = input && shown > 0.9;
+            let state = Trailing::of(&live);
+            let swapped = crossfade::swap(ui.ctx(), Id::new(("notchbase.download.trailing", live.id)), &state);
+            if let Some((old, leaving)) = swapped.leaving {
+                let mark = canvas.mark();
+                paint_trailing(ui, &mut canvas, (old, live.id), center, false);
+                canvas.since(mark).iter_mut().for_each(|shape| fade(shape, leaving));
+            }
+            let tail = canvas.mark();
+            let pressed = paint_trailing(ui, &mut canvas, (state, live.id), center, input && swapped.incoming > 0.9);
+            canvas.since(tail).iter_mut().for_each(|shape| fade(shape, swapped.incoming));
+            if pressed {
+                actions.push(Action::CancelVideo(live.id));
             }
             rows::reveal(&mut canvas, mark, Rect::from_min_size(row.min, vec2(width, ROW_H * shown)), shown);
         }
         (canvas, actions)
+    }
+}
+
+/// What ends a download's row: the button that cancels it, then the mark of how it ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Trailing {
+    Cancel,
+    Saved,
+    Failed,
+}
+
+impl Trailing {
+    fn of(live: &VideoLive) -> Self {
+        match live.stage {
+            _ if video::cancellable(live) => Self::Cancel,
+            VideoStage::Saved => Self::Saved,
+            _ => Self::Failed,
+        }
+    }
+}
+
+fn paint_trailing(ui: &egui::Ui, canvas: &mut Canvas, (state, id): (Trailing, u64), center: Pos2, input: bool) -> bool {
+    match state {
+        Trailing::Cancel => {
+            let id = Id::new(("notchbase.download.cancel", id));
+            video::cancel(ui, canvas, center, id, (video::Ground::Panel, input))
+        }
+        Trailing::Saved => {
+            glyph::paint(canvas, Glyph::Checkmark, center, MARK, color::GREEN);
+            false
+        }
+        Trailing::Failed => {
+            glyph::paint(canvas, Glyph::Exclamation, center, MARK + 4.0, color::RED);
+            false
+        }
     }
 }
 

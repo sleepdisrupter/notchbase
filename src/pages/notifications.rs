@@ -13,8 +13,8 @@ use crate::ui::glass::{self, Glass};
 use crate::ui::glyph::{self, Glyph};
 use crate::ui::metrics::{CARD_RADIUS, GAP};
 use crate::ui::rows::{self, Rows};
-use crate::ui::spring::{Spring, UNIT_PRECISION};
-use crate::ui::{controls, font, motion};
+use crate::ui::spring::{Spring, UNIT_PRECISION, lerp};
+use crate::ui::{buttons, controls, font, motion};
 
 const ROW_H: f32 = 58.0;
 const EMPTY_H: f32 = 76.0;
@@ -27,6 +27,7 @@ const BUTTON_H: f32 = 26.0;
 const BUTTON_PAD: f32 = 12.0;
 const BAR_H: f32 = 3.0;
 const BAR_BELOW: f32 = 8.0;
+const BAR_LIFT: f32 = 4.0;
 const LIVE_FROM: f32 = 0.5;
 const BUTTON_SECS: f32 = 0.2;
 const NOTHING: &str = "No notifications";
@@ -90,7 +91,7 @@ impl NotificationsPage {
     }
 
     fn follow_progress(&mut self, notifications: &[NotificationView], dt: f32) {
-        self.progress.retain(|key, _| notifications.iter().any(|shown| &shown.key == key && shown.progress.is_some()));
+        self.progress.retain(|key, _| notifications.iter().any(|shown| &shown.key == key));
         for notification in notifications {
             let Some(progress) = notification.progress else { continue };
             let spring = self
@@ -161,19 +162,22 @@ fn row(
         for shape in ctx.canvas.since(mark) {
             fade(shape, offered);
         }
-        right = crate::ui::spring::lerp(right, button.left() - TEXT_GAP, offered);
+        right = lerp(right, button.left() - TEXT_GAP, offered);
     }
     let room = (right - left).max(0.0);
     let title = controls::truncate(ctx.canvas, &notification.title, font::body(), room);
     let detail = controls::truncate(ctx.canvas, &notification.detail, font::caption(), room);
-    let y = rect.center().y;
+    let bar = ctx.ui.ctx().animate_bool_with_time(id.with("bar"), notification.progress.is_some(), BUTTON_SECS);
+    let y = rect.center().y - BAR_LIFT * bar;
     ctx.canvas.text(pos2(left, y - LINE_OFFSET), Align2::LEFT_CENTER, title, font::body(), label());
     ctx.canvas.text(pos2(left, y + LINE_OFFSET), Align2::LEFT_CENTER, detail, font::caption(), secondary_label());
-    if let Some(progress) = progress {
+    if let Some(progress) = progress.filter(|_| bar > 0.01) {
+        let mark = ctx.canvas.mark();
         let track = Rect::from_min_size(pos2(left, rect.bottom() - BAR_BELOW - BAR_H), vec2(room, BAR_H));
         ctx.canvas.rect(track, BAR_H * 0.5, white(0.12));
         let fill = Rect::from_min_size(track.min, vec2(track.width() * progress.clamp(0.0, 1.0), BAR_H));
         ctx.canvas.rect(fill, BAR_H * 0.5, white(0.9));
+        ctx.canvas.since(mark).iter_mut().for_each(|shape| fade(shape, bar));
     }
     pressed
 }
@@ -181,7 +185,7 @@ fn row(
 fn button_ui(ctx: &mut PageCtx<'_>, rect: Rect, id: Id, title: &str, live: bool) -> bool {
     let response = live.then(|| ctx.ui.interact(rect, id, Sense::click()));
     let hover = controls::animate(ctx.ui, id.with("hover"), response.as_ref().is_some_and(Response::hovered));
-    ctx.canvas.rect(rect, rect.height() * 0.5, color::mix(color::ACCENT, Color32::WHITE, 0.12 * hover));
+    ctx.canvas.rect(rect, rect.height() * 0.5, buttons::primary(hover));
     ctx.canvas.text(rect.center(), Align2::CENTER_CENTER, title, font::callout(), color::ink_on(color::ACCENT));
     response.is_some_and(|response| response.clicked())
 }
@@ -189,7 +193,7 @@ fn button_ui(ctx: &mut PageCtx<'_>, rect: Rect, id: Id, title: &str, live: bool)
 fn look(kind: NotificationKind) -> (Color32, Glyph) {
     match kind {
         NotificationKind::Update => (color::ACCENT, Glyph::ChevronUp),
-        NotificationKind::Permission => (color::PURPLE, Glyph::Moon),
+        NotificationKind::Permission => (color::PURPLE, Glyph::Shield),
     }
 }
 
@@ -230,5 +234,71 @@ mod tests {
         assert_eq!(height(0), back + EMPTY_H);
         assert_eq!(height(1), back + ROW_H);
         assert_eq!(height(2), back + 2.0 * ROW_H + GAP);
+    }
+
+    #[test]
+    fn button_is_the_shared_primary_pill() {
+        use crate::pages::harness::{DT, Harness, PAGE};
+        let rect = Rect::from_min_size(PAGE.min, vec2(80.0, BUTTON_H));
+        let fill = |harness: &mut Harness, events: Vec<egui::Event>| {
+            harness.frame(events, |ctx| {
+                let mark = ctx.canvas.mark();
+                button_ui(ctx, rect, Id::new("button"), "Install", true);
+                ctx.canvas
+                    .since(mark)
+                    .iter()
+                    .find_map(|shape| match shape {
+                        egui::Shape::Rect(pill) => Some(pill.fill),
+                        _ => None,
+                    })
+                    .expect("the pill was painted")
+            })
+        };
+        let mut harness = Harness::new();
+        assert_eq!(fill(&mut harness, Vec::new()), buttons::primary(0.0), "it rests as a full pearl pill");
+        let over = vec![egui::Event::PointerMoved(rect.center())];
+        let mut hovered = fill(&mut harness, over);
+        for _ in 0..((0.5 / DT) as usize) {
+            hovered = fill(&mut harness, Vec::new());
+        }
+        assert_eq!(hovered, buttons::primary(1.0), "and hovers the way every primary pill does");
+    }
+
+    #[test]
+    fn permission_is_a_shield_not_the_do_not_disturb_moon() {
+        assert_eq!(look(NotificationKind::Permission).1, Glyph::Shield);
+        assert_eq!(look(NotificationKind::Update).1, Glyph::ChevronUp);
+    }
+
+    #[test]
+    fn progress_bar_lifts_the_words_instead_of_popping() {
+        use crate::pages::harness::{Harness, PAGE};
+        let mut harness = Harness::new();
+        let rect = Rect::from_min_size(PAGE.min, vec2(PAGE.width(), ROW_H));
+        let title_y = |harness: &mut Harness, notification: &NotificationView| {
+            harness.frame(Vec::new(), |ctx| {
+                let mark = ctx.canvas.mark();
+                row(ctx, rect, (notification, notification.progress), false);
+                ctx.canvas
+                    .since(mark)
+                    .iter()
+                    .find_map(|shape| match shape {
+                        egui::Shape::Text(text) if text.galley.text() == notification.title => Some(text.pos.y),
+                        _ => None,
+                    })
+                    .expect("the title was painted")
+            })
+        };
+        let mut still = 0.0;
+        for _ in 0..3 {
+            still = title_y(&mut harness, &update(None));
+        }
+        let first = title_y(&mut harness, &update(Some(0.2)));
+        assert!(first > still - BAR_LIFT + 0.01, "the words haven't jumped up: {first} from {still}");
+        let mut lifted = first;
+        for _ in 0..90 {
+            lifted = title_y(&mut harness, &update(Some(0.2)));
+        }
+        assert!((still - lifted - BAR_LIFT).abs() < 0.01, "still {still} lifted {lifted} first {first}");
     }
 }

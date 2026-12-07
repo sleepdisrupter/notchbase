@@ -214,6 +214,56 @@ mod tests {
         assert_eq!(track[0].stroke, Stroke::new(4.0, white(RING_TRACK)));
     }
 
+    fn words_in(style: TextStyle, words: &str) -> Rect {
+        let node = Node::Text(TextNode {
+            text: words.to_owned(),
+            style,
+            tone: Tone::Primary,
+            wrap: false,
+            align: Align::Start,
+        });
+        Stage::new().paint(&node, area(0.0, 0.0, 300.0, 60.0)).texts()[0].0
+    }
+
+    #[test]
+    fn numbers_keep_one_width_in_every_numeric_style() {
+        for style in [TextStyle::Value, TextStyle::Display, TextStyle::Hero] {
+            let widths = ["00:00", "11:11", "88:88", "59:59"].map(|clock| words_in(style, clock).width());
+            assert!(widths.iter().all(|w| (w - widths[0]).abs() < 0.01), "{style:?} jitters: {widths:?}");
+        }
+    }
+
+    #[test]
+    fn ticking_timers_do_not_shift_when_a_digit_changes() {
+        let timer = |now_ms: u64| {
+            let node =
+                Node::Timer { at: 120_000, mode: TimerMode::Remaining, style: TextStyle::Hero, tone: Tone::Primary };
+            let mut stage = Stage::new();
+            stage.now_ms = now_ms;
+            stage.paint(&node, area(0.0, 0.0, 200.0, 60.0)).texts().remove(0)
+        };
+        let (a, b, c) = (timer(0), timer(1_000), timer(59_000));
+        assert_eq!((a.1.as_str(), b.1.as_str(), c.1.as_str()), ("2:00", "1:59", "1:01"));
+        assert!((a.0.width() - b.0.width()).abs() < 0.01 && (b.0.width() - c.0.width()).abs() < 0.01);
+    }
+
+    #[test]
+    fn value_text_is_not_monospace() {
+        let words = words_in(TextStyle::Value, "Opened 3 files");
+        let mono_width = {
+            let ctx = egui::Context::default();
+            crate::ui::font::install(&ctx);
+            let mut width = 0.0;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let canvas = crate::ui::canvas::Canvas::new(ui.painter());
+                width = canvas.text_width("Opened 3 files", crate::ui::font::mono(12.0));
+            });
+            output.textures_delta.clear();
+            width
+        };
+        assert!((words.width() - mono_width).abs() > 3.0, "set in the UI face, not a typewriter's");
+    }
+
     #[test]
     fn countdown_ring_shows_time_left() {
         let mut stage = Stage::new();

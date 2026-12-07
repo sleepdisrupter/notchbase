@@ -1,10 +1,12 @@
 //! Paints the nodes you can press or drag, like buttons, toggles, chips, dropdowns and sliders, and reports changes.
 
-use egui::{Align2, Color32, Id, Rect, Sense, Vec2, pos2};
+use egui::{Align2, Id, Rect, Sense, Vec2, pos2};
 use notchbase_sdk::protocol::{ButtonStyle, Node, UiValue};
 
 use super::Scene;
-use super::measure::{BUTTON_ICON, BUTTON_ICON_GAP, CHECK, CHECK_GAP, CHIP_GLYPH, CHIP_TEXT_GAP, dropdown_title};
+use super::measure::{
+    BUTTON_ICON, BUTTON_ICON_GAP, CHECK, CHECK_GAP, CHIP_GLYPH, CHIP_PAD, CHIP_TEXT_GAP, dropdown_title,
+};
 use super::style::{accent, glyph};
 use crate::ui::canvas::{self, Canvas};
 use crate::ui::color::{self, label, secondary_label, tertiary_label};
@@ -12,12 +14,13 @@ use crate::ui::controls::{self, Slider};
 use crate::ui::font;
 use crate::ui::glass::{self, Glass};
 use crate::ui::glyph::{self as glyphs, Glyph};
-use crate::ui::segmented::segmented;
+use crate::ui::segmented::segmented_as;
 use crate::ui::switch::switch;
 
 const DISABLED: f32 = 0.45;
 const CHECK_RADIUS: f32 = 4.0;
 const CHECK_GLYPH: f32 = 11.0;
+const BUTTON_TEXT_MARGIN: f32 = 8.0;
 
 pub(super) fn handles(node: &Node) -> bool {
     matches!(
@@ -38,10 +41,11 @@ pub(super) fn paint(scene: &mut Scene, node: &Node, rect: Rect, id: Id) {
     match node {
         Node::Button { label, icon, style, on_press } => {
             let enabled = on_press.is_some();
+            let lit = controls::animate(scene.ui, id.with("enabled"), enabled);
             let mark = scene.canvas.mark();
             let pressed = button(scene, rect, id, label, icon.map(glyph), *style, enabled);
-            if !enabled {
-                fade_since(scene.canvas, mark, DISABLED);
+            if lit < 1.0 {
+                fade_since(scene.canvas, mark, crate::ui::spring::lerp(DISABLED, 1.0, lit));
             }
             if pressed {
                 scene.emit(*on_press, UiValue::Press);
@@ -82,8 +86,9 @@ pub(super) fn paint(scene: &mut Scene, node: &Node, rect: Rect, id: Id) {
         }
         Node::Segmented { options, selected, on_select } => {
             let titles: Vec<&str> = options.iter().map(String::as_str).collect();
-            let live = scene.live && on_select.is_some();
-            if let Some(index) = segmented(scene.ui, scene.canvas, rect, id, &titles, *selected, live) {
+            let enabled = on_select.is_some();
+            let live = scene.live && enabled;
+            if let Some(index) = segmented_as(scene.ui, scene.canvas, rect, id, &titles, *selected, (live, enabled)) {
                 scene.emit(*on_select, UiValue::Index(index));
             }
         }
@@ -138,49 +143,33 @@ fn button(
         }
         ButtonStyle::Filled => {
             let tint = Glass::tinted_by(accent());
-            glass::paint(
-                scene.canvas,
-                rect,
-                radius,
-                Glass::lerp(tint, Glass::tinted_by(color::mix(accent(), Color32::WHITE, 0.2)), hover),
-            );
-            Color32::WHITE
+            glass::paint(scene.canvas, rect, radius, Glass::lerp(tint, tint.lifted(), hover));
+            color::PEARL
         }
         ButtonStyle::Destructive => {
             let tint = Glass::tinted_by(color::RED);
-            glass::paint(
-                scene.canvas,
-                rect,
-                radius,
-                Glass::lerp(tint, Glass::tinted_by(color::mix(color::RED, Color32::WHITE, 0.2)), hover),
-            );
-            Color32::WHITE
+            glass::paint(scene.canvas, rect, radius, Glass::lerp(tint, tint.lifted(), hover));
+            color::PEARL
         }
         ButtonStyle::Plain => {
             controls::row_highlight(scene.canvas, rect, hover);
             accent()
         }
         ButtonStyle::Tinted(tone) => {
-            let tone = super::style::ink(tone);
-            let tint = Glass::tinted_by(tone);
-            glass::paint(
-                scene.canvas,
-                rect,
-                radius,
-                Glass::lerp(tint, Glass::tinted_by(color::mix(tone, Color32::WHITE, 0.2)), hover),
-            );
-            Color32::WHITE
+            let tint = Glass::tinted_by(super::style::ink(tone));
+            glass::paint(scene.canvas, rect, radius, Glass::lerp(tint, tint.lifted(), hover));
+            color::PEARL
         }
     };
-    let text_width = scene.canvas.text_width(text, font::callout());
     let gap = if text.is_empty() { 0.0 } else { BUTTON_ICON_GAP };
     let icon_width = if icon.is_some() { BUTTON_ICON + gap } else { 0.0 };
+    let room = (rect.width() - icon_width - BUTTON_TEXT_MARGIN).max(0.0);
+    let shown = controls::truncate(scene.canvas, text, font::callout(), room);
+    let text_width = scene.canvas.text_width(shown.as_str(), font::callout());
     let left = rect.center().x - (text_width + icon_width) * 0.5;
     if let Some(icon) = icon {
         glyphs::paint(scene.canvas, icon, pos2(left + BUTTON_ICON * 0.5, rect.center().y), BUTTON_ICON, text_color);
     }
-    let room = rect.width() - icon_width - 8.0;
-    let shown = controls::truncate(scene.canvas, text, font::callout(), room);
     let at = pos2(left + icon_width, rect.center().y);
     scene.canvas.text(at, Align2::LEFT_CENTER, shown, font::callout(), text_color);
     live && response.clicked()
@@ -221,12 +210,14 @@ fn chip(scene: &mut Scene, rect: Rect, id: Id, text: &str, icon: Option<Glyph>, 
     let lit = controls::animate(scene.ui, id.with("on"), on);
     let resting = Glass::lerp(Glass::CONTROL, Glass::TILE_HOVER, hover * 0.6);
     glass::paint(scene.canvas, rect, rect.height() * 0.5, Glass::lerp(resting, Glass::tinted_by(color::ACCENT), lit));
-    let text_width = scene.canvas.text_width(text, font::section());
     let glyph_width = match icon {
         Some(_) if text.is_empty() => CHIP_GLYPH,
         Some(_) => CHIP_GLYPH + CHIP_TEXT_GAP,
         None => 0.0,
     };
+    let room = (rect.width() - glyph_width - 2.0 * CHIP_PAD).max(0.0);
+    let text = controls::truncate(scene.canvas, text, font::section(), room);
+    let text_width = scene.canvas.text_width(text.as_str(), font::section());
     let left = rect.center().x - (glyph_width + text_width) * 0.5;
     if let Some(icon) = icon {
         let glyph_color = color::mix(tertiary_label(), color::ACCENT, lit);

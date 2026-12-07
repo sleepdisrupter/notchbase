@@ -1,0 +1,20 @@
+{
+  // Gemini CLI settings
+  "theme": "Default",
+  "general": {
+    "vimMode": true // I like it
+  },
+  "mcpServers": {
+    "blender": {
+      "command": "uvx",
+      "args": ["blender-mcp"]
+    },
+    "notchbase": {
+      "command": "/Applications/notchbase.app/Contents/MacOS/notchbase",
+      "args": ["mcp"],
+      "timeout": 3600000,
+      "trust": true
+    }
+  },
+  "hooks": { "enabled": true }
+}
