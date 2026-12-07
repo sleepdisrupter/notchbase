@@ -37,12 +37,9 @@ pub(super) fn installed_in(settings: &Path, command: &str) -> bool {
 
 fn adopt(root: &mut Map<String, Value>, store: &Path, command: &str) -> Result<(), String> {
     let theirs = match root.get(KEY) {
-        None | Some(Value::Null) => {
-            let had = root.contains_key(KEY);
-            saved::store(store, &if had { Saved::of(&Value::Null) } else { Saved::nothing() })?;
-            root.insert(KEY.to_owned(), json!({ "type": "command", "command": command }));
-            return Ok(());
-        }
+        // Someone without a status line is never given one: a line that prints nothing may still take a row in
+        // Claude Code. Their usage is read from Anthropic's endpoint instead, at most a minute behind.
+        None | Some(Value::Null) => return Ok(()),
         Some(theirs) => theirs.clone(),
     };
     let Some(running) = command_of(&theirs) else {
@@ -120,16 +117,16 @@ mod tests {
     }
 
     #[test]
-    fn with_none_ours_goes_in_and_uninstalling_leaves_none() {
+    fn with_none_nothing_is_added() {
         let (dir, store) = (TempDir::new(), TempDir::new());
-        let file = settings(&dir, &json!({ "model": "opus" }));
-        install_in(&file, store.root(), OURS).unwrap();
-        assert_eq!(read(&file)["statusLine"], json!({ "type": "command", "command": OURS }));
-        assert_eq!(read(&file)["model"], "opus");
-        assert_eq!(saved::chained(store.root()), None, "nothing to run after ours");
-        uninstall_in(&file, store.root()).unwrap();
-        assert_eq!(read(&file), json!({ "model": "opus" }));
-        assert!(saved::load(store.root()).is_none());
+        for start in [json!({ "model": "opus" }), json!({ "model": "opus", "statusLine": null })] {
+            let file = settings(&dir, &start);
+            install_in(&file, store.root(), OURS).unwrap();
+            assert_eq!(read(&file), start, "no status line row appears for someone who had none");
+            assert!(saved::load(store.root()).is_none());
+            uninstall_in(&file, store.root()).unwrap();
+            assert_eq!(read(&file), start);
+        }
     }
 
     #[test]
@@ -179,14 +176,14 @@ mod tests {
     #[test]
     fn one_they_set_after_ours_is_left_alone_by_install_and_uninstall() {
         let (dir, store) = (TempDir::new(), TempDir::new());
-        let file = settings(&dir, &json!({}));
+        let file = settings(&dir, &json!({ "statusLine": line("my-old-line") }));
         install_in(&file, store.root(), OURS).unwrap();
         let mut edited = read(&file);
         edited["statusLine"] = line("my-new-line --fancy");
         fs::write(&file, serde_json::to_string_pretty(&edited).unwrap()).unwrap();
         install_in(&file, store.root(), OURS).unwrap();
         assert_eq!(read(&file)["statusLine"], line("my-new-line --fancy"), "no overwrite");
-        assert_eq!(saved::chained(store.root()), None, "and no silent chaining either");
+        assert_eq!(saved::chained(store.root()).as_deref(), Some("my-old-line"), "and no silent chaining either");
         uninstall_in(&file, store.root()).unwrap();
         assert_eq!(read(&file), edited, "uninstall doesn't touch what isn't ours");
     }

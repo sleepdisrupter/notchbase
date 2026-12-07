@@ -90,7 +90,22 @@ const COOLS: &str = "A notice when this Mac slows down to cool off";
 #[cfg(not(target_os = "macos"))]
 const COOLS: &str = "A notice when this PC slows down to cool off";
 
+const AGENTS: &str = "Claude, Codex, Gemini, Cursor and more at once";
+const MCP: &str = "Your AIs can show progress and ask you here";
+const REPLAY: &str = "Save the last minute of your screen in one press";
+const USAGE: &str = "A live card for each AI on the Stats page";
+
 pub(super) static NOTES: &[Release] = &[
+    Release {
+        version: "0.37.0",
+        picture: None,
+        changes: &[
+            Change { glyph: Glyph::Spark, title: "Every AI in the notch", caption: AGENTS },
+            Change { glyph: Glyph::Link, title: "Add notchbase to your AIs", caption: MCP },
+            Change { glyph: Glyph::Record, title: "Instant Replay", caption: REPLAY },
+            Change { glyph: Glyph::Gauge, title: "Plan usage for every AI", caption: USAGE },
+        ],
+    },
     Release {
         version: "0.36.1",
         picture: None,

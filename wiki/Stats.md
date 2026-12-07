@@ -125,7 +125,7 @@ How failures are handled (`claude/state.rs`, `claude/refresh.rs`):
 - If the endpoint fails but a history file exists, the (older) history is shown instead.
 - Errors never replace good numbers younger than 30 minutes: the card keeps showing the last good usage.
 
-The status line is the only source that needs setting up; where it isn't installed Claude still updates after every turn through the endpoint, at most a minute behind.
+The status line is the only source that needs setting up. notchbase puts itself in front of a status line the user already has (theirs still prints as before) and never adds one for someone who has none; where it isn't installed Claude still updates after every turn through the endpoint, at most a minute behind.
 
 ### ChatGPT through Codex (`crates/usage/src/codex`)
 

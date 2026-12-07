@@ -21,10 +21,6 @@ pub(in crate::assistant) struct Saved {
 }
 
 impl Saved {
-    pub(in crate::assistant) fn nothing() -> Self {
-        Self { had: false, previous: Value::Null }
-    }
-
     pub(in crate::assistant) fn of(previous: &Value) -> Self {
         Self { had: true, previous: previous.clone() }
     }
