@@ -1,4 +1,6 @@
-//! Samples temperatures while Stats is visible and tracks throttling while notices are enabled.
+//! Samples temperatures every two seconds from launch, whether or not the Stats page is open, so the graph already has
+//! a past when it appears, and tracks throttling while notices are on. While the page is closed a reading looks at
+//! less (see `Look`), so the background sampling stays cheap.
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -17,7 +19,7 @@ use other as imp;
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::poll::{Shift, Worker};
 
@@ -29,6 +31,8 @@ pub const HEAT_EVERY: Duration = Duration::from_secs(2);
 pub const HEAT_KEPT: usize = 60;
 /// Running below this share of full speed counts as throttled.
 const FULL_SPEED: f32 = 0.97;
+/// A longer gap between readings (the computer slept) starts the graph afresh, since its readings are evenly spaced.
+const BREAK: Duration = Duration::from_secs(30);
 /// Readings outside this range are a sensor that isn't wired up.
 const PLAUSIBLE: std::ops::RangeInclusive<f32> = 5.0..=130.0;
 
@@ -87,6 +91,17 @@ impl Limit {
             Limit::Unknown => false,
         }
     }
+}
+
+/// How much a reading looks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Look {
+    /// Only the speed limit, for a throttle notice between graph readings.
+    Limit,
+    /// Temperatures for the graph while it's hidden: on macOS a share of the sensors, the rest as last read.
+    Glance,
+    /// Every sensor, while the graph shows.
+    Full,
 }
 
 /// One reading: temperatures in °C and the speed limit.
@@ -174,6 +189,7 @@ impl Warmup {
     }
 }
 
+/// Who reads the log: the Stats page while it shows, and throttle notices while they are on.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Demand {
     visible: bool,
@@ -184,6 +200,8 @@ struct Demand {
 struct Log {
     demand: Demand,
     readings: VecDeque<Heat>,
+    /// When the newest reading was taken, by the wall clock, which keeps counting while the computer sleeps.
+    last: Option<SystemTime>,
     version: u64,
     /// The latest start or end nobody has taken yet.
     change: Option<Throttle>,
@@ -208,17 +226,14 @@ impl HeatLog {
         Self { worker: None, seen: 0 }
     }
 
+    /// Whether the graph shows and whether throttle notices are on. The graph's readings are taken either way; while it
+    /// shows they read every sensor.
     pub(super) fn set_demand(&self, visible: bool, notices: bool) {
         let Some(worker) = &self.worker else { return };
         let changed = {
             let mut log = lock(worker.state());
             let demand = Demand { visible, notices };
             let changed = log.demand != demand;
-            if log.demand.visible && !visible {
-                // The chart's evenly spaced samples cannot represent a break in sampling.
-                log.readings.clear();
-                log.version += 1;
-            }
             if !notices {
                 log.change = None;
             }
@@ -247,7 +262,7 @@ impl HeatLog {
 }
 
 fn run(shift: &Shift<Mutex<Log>>, wake: &Wake) {
-    let mut previous = Demand::default();
+    let mut previous = None;
     let mut reader = None;
     let mut tracker = Tracker::default();
     let mut warmup = Warmup::default();
@@ -255,28 +270,16 @@ fn run(shift: &Shift<Mutex<Log>>, wake: &Wake) {
     while shift.on_duty() {
         let checkpoint = shift.checkpoint();
         let demand = lock(shift.state()).demand;
-        let changed = demand != previous;
-        if changed {
+        if previous != Some(demand) {
+            previous = Some(demand);
+            // A computer that reported nothing gets another look whenever the demand changes.
             warmup = Warmup::default();
-            if previous.visible != demand.visible {
-                next_graph = Instant::now();
-                if cfg!(target_os = "windows") {
-                    // Register temperature counters only when the graph needs them.
-                    reader = None;
-                }
+            if reader.is_none() {
+                reader = imp::Reader::open(shift.waker());
             }
-            previous = demand;
         }
         if !demand.notices {
             tracker = Tracker::default();
-        }
-        if !demand.visible && !demand.notices {
-            reader = None;
-            shift.wait(checkpoint, None);
-            continue;
-        }
-        if changed && reader.is_none() {
-            reader = imp::Reader::open(shift.waker(), demand.visible);
         }
         let Some(reader) = reader.as_mut().filter(|_| !warmup.exhausted()) else {
             shift.wait(checkpoint, None);
@@ -284,15 +287,20 @@ fn run(shift: &Shift<Mutex<Log>>, wake: &Wake) {
         };
 
         let now = Instant::now();
-        let graph_due = demand.visible && now >= next_graph;
-        let heat = reader.read(graph_due);
+        let graph_due = now >= next_graph;
+        let look = match (graph_due, demand.visible) {
+            (false, _) => Look::Limit,
+            (true, false) => Look::Glance,
+            (true, true) => Look::Full,
+        };
+        let heat = reader.read(look);
         let ready = warmup.ready(heat);
         let change = if demand.notices { tracker.observe(heat, now) } else { None };
         let change = change.map(|change| {
             if graph_due {
                 return change;
             }
-            // Keep the temperature in notices without collecting it between transitions.
+            // A pressure change between graph readings still gets its temperature in the notice.
             match change {
                 Throttle::Started(heat) => Throttle::Started(reader.for_notice(heat)),
                 Throttle::Ended(heat) => Throttle::Ended(reader.for_notice(heat)),
@@ -303,47 +311,39 @@ fn run(shift: &Shift<Mutex<Log>>, wake: &Wake) {
         }
         let notify = {
             let mut log = lock(shift.state());
-            let first = graph_due && ready && log.demand.visible && log.readings.is_empty();
-            if graph_due && ready && log.demand.visible {
-                push(&mut log, heat);
-            }
-            if change.is_some() && log.demand.notices {
+            let first = graph_due && ready && push(&mut log, heat, SystemTime::now());
+            let noticed = change.is_some() && log.demand.notices;
+            if noticed {
                 log.change = change;
             }
-            first || (change.is_some() && log.demand.notices)
+            first || noticed
         };
         if notify {
             wake();
         }
-        let until = if warmup.exhausted() {
-            None
-        } else {
-            deadline(now, demand, reader.event_driven(), ready, next_graph, tracker.deadline())
-        };
+        let until = (!warmup.exhausted()).then(|| deadline(next_graph, tracker.deadline()));
         shift.wait(checkpoint, until);
     }
 }
 
-fn deadline(
-    now: Instant,
-    demand: Demand,
-    event_driven: bool,
-    ready: bool,
-    next_graph: Instant,
-    calm: Option<Instant>,
-) -> Option<Instant> {
-    if !event_driven || !ready {
-        return Some(if demand.visible { next_graph } else { now + HEAT_EVERY });
-    }
-    [demand.visible.then_some(next_graph), calm].into_iter().flatten().min()
+/// The next graph reading, or the end of a calm spell when that comes first.
+fn deadline(next_graph: Instant, calm: Option<Instant>) -> Instant {
+    calm.map_or(next_graph, |calm| calm.min(next_graph))
 }
 
-fn push(log: &mut Log, heat: Heat) {
+/// Adds a reading, after clearing the graph when the last one is older than `BREAK`. True when it's the graph's first.
+fn push(log: &mut Log, heat: Heat, at: SystemTime) -> bool {
+    let broken = log.last.is_none_or(|last| at.duration_since(last).map_or(true, |gap| gap > BREAK));
+    if broken {
+        log.readings.clear();
+    }
     if log.readings.len() == HEAT_KEPT {
         log.readings.pop_front();
     }
     log.readings.push_back(heat);
+    log.last = Some(at);
     log.version += 1;
+    log.readings.len() == 1
 }
 
 #[cfg(test)]
@@ -353,8 +353,10 @@ mod tests {
     #[test]
     fn log_keeps_two_minutes() {
         let mut log = Log::default();
+        let start = SystemTime::now();
         for i in 0..HEAT_KEPT + 5 {
-            push(&mut log, Heat { cpu: Some(i as f32), ..Heat::default() });
+            let first = push(&mut log, Heat { cpu: Some(i as f32), ..Heat::default() }, start + HEAT_EVERY * i as u32);
+            assert_eq!(first, i == 0);
         }
         assert_eq!(log.readings.len(), HEAT_KEPT);
         assert_eq!(log.readings.front().and_then(|h| h.cpu), Some(5.0), "the oldest readings drop off");
@@ -366,17 +368,48 @@ mod tests {
     }
 
     #[test]
-    fn heat_log_reports_only_news_and_closing_clears_the_graph() {
+    fn a_break_in_readings_starts_the_graph_afresh() {
+        let mut log = Log::default();
+        let start = SystemTime::now();
+        let reading = Heat { cpu: Some(50.0), ..Heat::default() };
+        push(&mut log, reading, start);
+        assert!(!push(&mut log, reading, start + BREAK), "a slow reading still belongs to the graph");
+        assert_eq!(log.readings.len(), 2);
+        assert!(push(&mut log, reading, start + BREAK * 3), "after the computer slept");
+        assert_eq!(log.readings.len(), 1);
+        assert!(push(&mut log, reading, start), "the clock went back");
+        assert_eq!(log.readings.len(), 1);
+    }
+
+    #[test]
+    fn heat_log_reports_only_news_and_the_page_leaves_the_graph_alone() {
         let mut heat = fake_log();
-        heat.set_demand(true, false);
         assert_eq!(heat.take(), None);
-        push(&mut lock(heat.worker.as_ref().unwrap().state()), Heat { cpu: Some(50.0), ..Heat::default() });
+        let reading = Heat { cpu: Some(50.0), ..Heat::default() };
+        push(&mut lock(heat.worker.as_ref().unwrap().state()), reading, SystemTime::now());
         assert_eq!(heat.take().map(|r| r.len()), Some(1));
         assert_eq!(heat.take(), None);
+        heat.set_demand(true, true);
         heat.set_demand(false, false);
-        assert_eq!(heat.take(), Some(Vec::new()));
-        assert_eq!(heat.take(), None);
+        assert_eq!(heat.take(), None, "opening and closing the page keeps the readings");
         HeatLog::pinned().set_demand(true, true);
+    }
+
+    #[test]
+    fn readings_are_taken_while_the_page_is_closed() {
+        let Some(mut probe) = imp::Reader::open(std::sync::Arc::new(|| {})) else { return };
+        if probe.read(Look::Glance).is_empty() {
+            return;
+        }
+        drop(probe);
+        let (sender, first) = std::sync::mpsc::channel();
+        let sender = Mutex::new(sender);
+        let mut heat = HeatLog::spawn(std::sync::Arc::new(move || {
+            let _ = lock(&sender).send(());
+        }));
+        heat.set_demand(false, false);
+        first.recv_timeout(Duration::from_secs(10)).expect("a reading with the page closed and notices off");
+        assert!(heat.take().is_some_and(|readings| !readings.is_empty()));
     }
 
     #[test]
@@ -418,17 +451,12 @@ mod tests {
     }
 
     #[test]
-    fn native_notices_sleep_until_an_event_or_the_calm_deadline() {
+    fn the_worker_wakes_for_the_next_reading_or_the_end_of_a_calm_spell() {
         let now = Instant::now();
         let sample = now + HEAT_EVERY;
-        let calm = now + CALM_FOR;
-        let hidden = Demand { visible: false, notices: true };
-        let visible = Demand { visible: true, notices: true };
-        assert_eq!(deadline(now, hidden, true, true, sample, None), None);
-        assert_eq!(deadline(now, hidden, true, true, sample, Some(calm)), Some(calm));
-        assert_eq!(deadline(now, visible, true, true, sample, Some(calm)), Some(sample));
-        assert_eq!(deadline(now, hidden, false, true, sample, None), Some(sample));
-        assert_eq!(deadline(now, hidden, true, false, sample, None), Some(sample));
+        assert_eq!(deadline(sample, None), sample);
+        assert_eq!(deadline(sample, Some(now + CALM_FOR)), sample);
+        assert_eq!(deadline(sample, Some(now + Duration::from_secs(1))), now + Duration::from_secs(1));
     }
 
     #[test]
@@ -466,8 +494,8 @@ mod tests {
 
     #[test]
     fn reader_answers_sanely() {
-        let Some(mut reader) = imp::Reader::open(std::sync::Arc::new(|| {}), true) else { return };
-        let heat = reader.read(true);
+        let Some(mut reader) = imp::Reader::open(std::sync::Arc::new(|| {})) else { return };
+        let heat = reader.read(Look::Full);
         assert!(heat.cpu.is_none_or(|c| PLAUSIBLE.contains(&c)), "cpu: {:?}", heat.cpu);
         assert!(heat.gpu.is_none_or(|c| PLAUSIBLE.contains(&c)), "gpu: {:?}", heat.gpu);
         if let Limit::Speed(speed) = heat.limit {

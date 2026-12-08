@@ -297,7 +297,8 @@ impl Stats {
         self.heat.take_change()
     }
 
-    /// Tells the heat sampler who is reading it: the Stats page while it shows, and throttle notices when they are on.
+    /// Whether the Stats page shows and whether throttle notices are on. The temperature graph is sampled either way, so
+    /// it has a past when it opens; while it shows, a reading reads every sensor.
     pub fn set_heat_demand(&self, visible: bool, notices: bool) {
         self.heat.set_demand(visible, notices);
     }

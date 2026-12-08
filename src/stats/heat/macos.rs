@@ -4,6 +4,9 @@
 //! Which SMC keys are which isn't documented. As other tools do, keys starting `Tp` or `Te` are taken as the CPU and
 //! `Tg` as the GPU on Apple silicon, and `TC` and `TG` on Intel. When the SMC has none, the HID temperature sensors
 //! are read instead (`pACC`/`eACC` or `tdie` for the CPU, `GPU MTR` for the GPU).
+//!
+//! An SMC read costs about 140 µs of kernel time and an M-series Mac has dozens of temperature keys, so while the
+//! graph isn't on screen each reading refreshes only every `SHARE`th key and averages the newest value of every key.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
@@ -12,7 +15,7 @@ use block2::{DynBlock, RcBlock};
 
 use crate::poll::Wake;
 
-use super::{Heat, Limit, Pressure, average};
+use super::{Heat, Limit, Look, Pressure, average};
 
 type CFTypeRef = *const c_void;
 type CFIndex = isize;
@@ -31,6 +34,8 @@ const FLT: u32 = u32::from_be_bytes(*b"flt ");
 const SP78: u32 = u32::from_be_bytes(*b"sp78");
 const CPU_KEYS: [&[u8; 2]; 3] = [b"Tp", b"Te", b"TC"];
 const GPU_KEYS: [&[u8; 2]; 2] = [b"Tg", b"TG"];
+/// While the graph is hidden a reading refreshes one key in this many, so each key is read every 8 seconds.
+const SHARE: usize = 4;
 
 const HID_SENSOR_PAGE: i32 = 0xff00;
 const HID_TEMPERATURE_USAGE: i32 = 5;
@@ -132,48 +137,43 @@ impl Drop for Cf {
 pub(super) struct Reader {
     temperatures: Option<(Option<Smc>, Option<Hid>)>,
     pressure: Option<i32>,
-    event_driven: bool,
 }
 
 impl Reader {
-    pub(super) fn open(wake: Wake, _temperatures: bool) -> Option<Self> {
+    /// `wake` is called when the thermal pressure level changes, so a throttle notice needn't wait for a reading.
+    pub(super) fn open(wake: Wake) -> Option<Self> {
         let mut token = 0;
         let handler = RcBlock::new(move |_| wake());
-        let event_driven = unsafe {
+        let notified = unsafe {
             notify_register_dispatch(PRESSURE_NAME.as_ptr(), &mut token, dispatch_get_global_queue(0, 0), &*handler)
         } == NOTIFY_OK;
-        let pressure = (event_driven
-            || unsafe { notify_register_check(PRESSURE_NAME.as_ptr(), &mut token) } == NOTIFY_OK)
+        let pressure = (notified || unsafe { notify_register_check(PRESSURE_NAME.as_ptr(), &mut token) } == NOTIFY_OK)
             .then_some(token);
-        Some(Self { temperatures: None, pressure, event_driven })
-    }
-
-    pub(super) fn event_driven(&self) -> bool {
-        self.event_driven
+        Some(Self { temperatures: None, pressure })
     }
 
     pub(super) fn for_notice(&mut self, heat: Heat) -> Heat {
-        let (cpu, gpu) = self.temperatures();
+        let (cpu, gpu) = self.temperatures(true);
         Heat { cpu, gpu, ..heat }
     }
 
-    pub(super) fn read(&mut self, temperatures: bool) -> Heat {
+    pub(super) fn read(&mut self, look: Look) -> Heat {
         let limit = self.pressure.and_then(pressure).map_or(Limit::Unknown, Limit::Pressure);
-        if !temperatures {
+        if look == Look::Limit {
             return Heat { limit, ..Heat::default() };
         }
-        let (cpu, gpu) = self.temperatures();
+        let (cpu, gpu) = self.temperatures(look == Look::Full);
         Heat { cpu, gpu, limit }
     }
 
-    fn temperatures(&mut self) -> (Option<f32>, Option<f32>) {
+    fn temperatures(&mut self, every_key: bool) -> (Option<f32>, Option<f32>) {
         let (smc, hid) = self.temperatures.get_or_insert_with(|| {
             let smc = Smc::open();
             let (smc_cpu, smc_gpu) = smc.as_ref().map_or((false, false), |s| (!s.cpu.is_empty(), !s.gpu.is_empty()));
             let hid = (!smc_cpu || !smc_gpu).then(|| Hid::open(!smc_cpu, !smc_gpu)).flatten();
             (smc, hid)
         });
-        let (mut cpu, mut gpu) = smc.as_ref().map_or((None, None), Smc::read);
+        let (mut cpu, mut gpu) = smc.as_mut().map_or((None, None), |smc| smc.read(every_key));
         if let Some(hid) = hid {
             let (hid_cpu, hid_gpu) = hid.read();
             cpu = cpu.or(hid_cpu);
@@ -257,10 +257,19 @@ struct SmcKey {
     info: SmcKeyInfo,
 }
 
+/// A temperature key and the newest value read from it.
+#[derive(Clone, Copy)]
+struct Sensor {
+    key: SmcKey,
+    celsius: Option<f32>,
+}
+
 struct Smc {
     connection: IoObject,
-    cpu: Vec<SmcKey>,
-    gpu: Vec<SmcKey>,
+    cpu: Vec<Sensor>,
+    gpu: Vec<Sensor>,
+    /// Which share of the keys the next partial reading refreshes.
+    turn: usize,
 }
 
 impl Smc {
@@ -280,25 +289,13 @@ impl Smc {
         if opened != 0 {
             return None;
         }
-        let mut smc = Self { connection, cpu: Vec::new(), gpu: Vec::new() };
+        let mut smc = Self { connection, cpu: Vec::new(), gpu: Vec::new(), turn: 0 };
         smc.find_sensors();
         (!smc.cpu.is_empty() || !smc.gpu.is_empty()).then_some(smc)
     }
 
     fn call(&self, input: &SmcData) -> Option<SmcData> {
-        let mut output = SmcData::default();
-        let mut size = std::mem::size_of::<SmcData>();
-        let status = unsafe {
-            IOConnectCallStructMethod(
-                self.connection,
-                SMC_CALL,
-                (input as *const SmcData).cast(),
-                std::mem::size_of::<SmcData>(),
-                (&mut output as *mut SmcData).cast(),
-                &mut size,
-            )
-        };
-        (status == 0 && output.result == 0).then_some(output)
+        call(self.connection, input)
     }
 
     fn info(&self, key: u32) -> Option<SmcKeyInfo> {
@@ -306,8 +303,7 @@ impl Smc {
     }
 
     fn bytes(&self, key: SmcKey) -> Option<[u8; 32]> {
-        let input = SmcData { key: key.key, info: key.info, command: SMC_READ_BYTES, ..SmcData::default() };
-        self.call(&input).map(|out| out.bytes)
+        bytes(self.connection, key)
     }
 
     fn count(&self) -> u32 {
@@ -330,23 +326,53 @@ impl Smc {
             let Some(info) = self.info(out.key) else { continue };
             let key = SmcKey { key: out.key, info };
             // A key that reads nothing sensible now never will.
-            if self.celsius(key).is_none() {
-                continue;
-            }
-            if is_cpu { self.cpu.push(key) } else { self.gpu.push(key) }
+            let Some(celsius) = celsius(self.connection, key) else { continue };
+            let sensor = Sensor { key, celsius: Some(celsius) };
+            if is_cpu { self.cpu.push(sensor) } else { self.gpu.push(sensor) }
         }
     }
 
-    fn celsius(&self, key: SmcKey) -> Option<f32> {
-        let bytes = self.bytes(key)?;
-        let celsius = decode(key.info, &bytes)?;
-        average([celsius])
-    }
-
-    fn read(&self) -> (Option<f32>, Option<f32>) {
-        let side = |keys: &[SmcKey]| average(keys.iter().filter_map(|key| self.celsius(*key)));
+    /// The average of each side's keys: every key read now, or only this turn's share with the others as last read.
+    fn read(&mut self, every_key: bool) -> (Option<f32>, Option<f32>) {
+        let turn = self.turn;
+        self.turn = (turn + 1) % SHARE;
+        let connection = self.connection;
+        for sensors in [&mut self.cpu, &mut self.gpu] {
+            for (index, sensor) in sensors.iter_mut().enumerate() {
+                if every_key || index % SHARE == turn {
+                    sensor.celsius = celsius(connection, sensor.key);
+                }
+            }
+        }
+        let side = |sensors: &[Sensor]| average(sensors.iter().filter_map(|sensor| sensor.celsius));
         (side(&self.cpu), side(&self.gpu))
     }
+}
+
+fn call(connection: IoObject, input: &SmcData) -> Option<SmcData> {
+    let mut output = SmcData::default();
+    let mut size = std::mem::size_of::<SmcData>();
+    let status = unsafe {
+        IOConnectCallStructMethod(
+            connection,
+            SMC_CALL,
+            (input as *const SmcData).cast(),
+            std::mem::size_of::<SmcData>(),
+            (&mut output as *mut SmcData).cast(),
+            &mut size,
+        )
+    };
+    (status == 0 && output.result == 0).then_some(output)
+}
+
+fn bytes(connection: IoObject, key: SmcKey) -> Option<[u8; 32]> {
+    let input = SmcData { key: key.key, info: key.info, command: SMC_READ_BYTES, ..SmcData::default() };
+    call(connection, &input).map(|out| out.bytes)
+}
+
+fn celsius(connection: IoObject, key: SmcKey) -> Option<f32> {
+    let bytes = bytes(connection, key)?;
+    average([decode(key.info, &bytes)?])
 }
 
 impl Drop for Smc {
