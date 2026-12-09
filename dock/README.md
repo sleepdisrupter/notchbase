@@ -42,6 +42,12 @@ droplet, and a quitting app's slot pinches off and melts back in.
   Window pictures need Screen Recording: macOS asks once to allow "notchbase dock" to record the screen (System
   Settings > Privacy & Security > Screen & System Audio Recording). Without it the panel shows titles and the app's
   icon. Raising a single window uses Accessibility, the same permission `avoid_windows` asks for.
+- Cmd+Tab shows the dock's own app switcher (`replace_switcher`, `switcher.rs`) in place of macOS's: on the pointer's
+  screen, only the apps with a window open there.
+- **Windows shortcuts** (`windows_shortcuts`, off until turned on): the PC's keys for that switcher. Option+Tab
+  (Alt+Tab on a PC keyboard) shows it and letting go of Option switches; Cmd+Tab (the Windows key and Tab) opens
+  Mission Control, and pressing it again closes it, as Task View does. Needs `replace_switcher` on. Try it with
+  `notchbase-dock --try-switch "opt tab wait up"`.
 - When Mission Control, App Exposé, Launchpad or the system Dock come up, the dock fades out in place (about 200ms,
   settling 3pt) and fades back when they go.
 - **Position** (`side` in `dock.json`: `bottom`, `left` or `right`): the dock stands along the bottom of the screen or

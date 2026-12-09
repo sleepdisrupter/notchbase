@@ -234,15 +234,26 @@ pub fn app_expose(pid: i32) {
     std::thread::spawn(|| {
         // Once the app is in front, so Exposé shows its windows rather than ours.
         std::thread::sleep(std::time::Duration::from_millis(160));
-        type Send = unsafe extern "C" fn(*const c_void, i32) -> i32;
-        let f = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"CoreDockSendNotification".as_ptr()) };
-        if f.is_null() {
-            return;
-        }
-        let send = unsafe { std::mem::transmute::<*mut c_void, Send>(f) };
-        let name = NSString::from_str("com.apple.expose.front.awake");
-        unsafe { send(&*name as *const NSString as *const c_void, 0) };
+        tell_dock("com.apple.expose.front.awake");
     });
+}
+
+/// Opens Mission Control, or closes it when it's showing, as its key does. Safe to call from the event tap: the
+/// Dock is told on a thread of its own.
+pub fn mission_control() {
+    std::thread::spawn(|| tell_dock("com.apple.expose.awake"));
+}
+
+/// Sends the system Dock one of the notifications its own keys send.
+fn tell_dock(what: &str) {
+    type Send = unsafe extern "C" fn(*const c_void, i32) -> i32;
+    let f = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"CoreDockSendNotification".as_ptr()) };
+    if f.is_null() {
+        return;
+    }
+    let send = unsafe { std::mem::transmute::<*mut c_void, Send>(f) };
+    let name = NSString::from_str(what);
+    unsafe { send(&*name as *const NSString as *const c_void, 0) };
 }
 
 pub fn hide(pid: i32) {

@@ -441,7 +441,8 @@ extern "C" fn on_event(_: *const c_void, kind: u32, event: *mut c_void, _: *mut 
     if kind == KEY_DOWN {
         let code = unsafe { CGEventGetIntegerValueField(event, KEYCODE) };
         let flags = unsafe { CGEventGetFlags(event) };
-        if crate::switcher::on_key(code, flags) {
+        let repeat = unsafe { CGEventGetIntegerValueField(event, AUTOREPEAT) } != 0;
+        if crate::switcher::on_key(code, flags, repeat) {
             return std::ptr::null_mut();
         }
         if crate::stack::catching_keys() && crate::stack::on_key(code, flags, &typed(event)) {
@@ -804,7 +805,9 @@ pub fn post_keys(script: &str) {
         std::thread::sleep(std::time::Duration::from_millis(30));
     };
     const SHIFT: u64 = 0x2_0000;
-    let mut cmd = 0;
+    const OPTION: u64 = 0x8_0000;
+    // The modifier held, and its key: Cmd, or Option for Windows shortcuts ("opt tab wait up").
+    let (mut cmd, mut held) = (0, 55);
     for word in script.split_whitespace() {
         let tap = |key: u16, flags: u64| {
             post(key, true, flags);
@@ -812,12 +815,16 @@ pub fn post_keys(script: &str) {
         };
         match word {
             "cmd" => {
-                cmd = COMMAND;
-                post(55, true, cmd);
+                (cmd, held) = (COMMAND, 55);
+                post(held, true, cmd);
+            }
+            "opt" => {
+                (cmd, held) = (OPTION, 58);
+                post(held, true, cmd);
             }
             "up" => {
                 cmd = 0;
-                post(55, false, 0);
+                post(held, false, 0);
             }
             "tab" => tap(48, cmd),
             "shift-tab" => tap(48, cmd | SHIFT),
@@ -828,9 +835,9 @@ pub fn post_keys(script: &str) {
             _ => {}
         }
     }
-    // Never leave Cmd down.
+    // Never leave Cmd (or Option) down.
     if cmd != 0 {
-        post(55, false, 0);
+        post(held, false, 0);
     }
 }
 

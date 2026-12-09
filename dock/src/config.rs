@@ -40,6 +40,9 @@ pub struct Config {
     /// Cmd+Tab shows the dock's own switcher (on the pointer's screen, only apps with a window open there) instead
     /// of macOS's.
     pub replace_switcher: bool,
+    /// The PC's keys for that switcher: Option+Tab (Alt+Tab) shows it, and Cmd+Tab (the Windows key and Tab) opens
+    /// Mission Control instead. Only while `replace_switcher` is on.
+    pub windows_shortcuts: bool,
     /// Resting on a running app's icon shows its open windows side by side (pictures need Screen Recording).
     pub window_previews: bool,
     /// How black the glass is at the top of the dock and at the bottom, 0 (clear) to 1 (solid).
@@ -177,6 +180,7 @@ impl Default for Config {
             minimize_effect: MinimizeEffect::Liquid,
             hide_in_fullscreen: true,
             replace_switcher: true,
+            windows_shortcuts: false,
             window_previews: true,
             glass_tint_top: 0.5,
             glass_tint_bottom: 0.4,
@@ -302,6 +306,7 @@ mod tests {
         let older: super::Config = serde_json::from_str(r#"{"tile_size": 52}"#).unwrap();
         assert_eq!(older.minimize_effect, super::MinimizeEffect::Liquid);
         assert!(older.hide_in_fullscreen && older.replace_switcher);
+        assert!(!older.windows_shortcuts, "Cmd+Tab stays the Mac's until asked");
         assert!((older.minimize_duration - 0.4).abs() < 1e-6);
         assert_eq!(older.side, crate::side::Side::Bottom, "older files keep the dock along the bottom");
         let left: super::Config = serde_json::from_str(r#"{"side": "left"}"#).unwrap();
@@ -310,6 +315,7 @@ mod tests {
             minimize_effect: super::MinimizeEffect::System,
             hide_in_fullscreen: false,
             replace_switcher: false,
+            windows_shortcuts: true,
             minimize_duration: 0.3,
             ..super::Config::default()
         };

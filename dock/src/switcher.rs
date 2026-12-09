@@ -7,8 +7,11 @@
 //!
 //! The keys come from the dock's event tap (`titlebar.rs`), on its own thread; macOS's own switcher is turned off
 //! while this one catches them and back on whenever it doesn't (and on the way out).
+//!
+//! With Windows shortcuts on, the keys are the PC's: Option+Tab (Alt+Tab) shows the switcher and letting go of Option
+//! switches, while Cmd+Tab (the Windows key and Tab) opens Mission Control, as Task View opens on Windows.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -46,7 +49,7 @@ pub enum Key {
     Esc,
     Quit,
     Hide,
-    /// Cmd let go.
+    /// Cmd let go (Option, with Windows shortcuts).
     Release,
     /// Return: switch now.
     Choose,
@@ -57,6 +60,11 @@ pub enum Key {
 static CATCHING: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static SWALLOW_UP: AtomicBool = AtomicBool::new(false);
+static WINDOWS_KEYS: AtomicBool = AtomicBool::new(false);
+/// Whether the switcher may come up: not while Mission Control shows, where only Windows shortcuts keep Cmd+Tab.
+static MAY_SHOW: AtomicBool = AtomicBool::new(true);
+/// The modifier the switcher that's up was opened with: letting go of it switches.
+static HOLDING: AtomicU64 = AtomicU64::new(COMMAND);
 static KEYS: Mutex<Vec<Key>> = Mutex::new(Vec::new());
 type Wake = Box<dyn Fn() + Send + Sync>;
 static WAKE: OnceLock<Wake> = OnceLock::new();
@@ -65,6 +73,7 @@ const COMMAND: u64 = 0x10_0000;
 const SHIFT: u64 = 0x2_0000;
 const CONTROL: u64 = 0x4_0000;
 const OPTION: u64 = 0x8_0000;
+const TAB: i64 = 48;
 
 pub fn on_wake(wake: impl Fn() + Send + Sync + 'static) {
     let _ = WAKE.set(Box::new(wake));
@@ -103,22 +112,70 @@ pub fn system_switcher(enabled: bool) {
     }
 }
 
-/// A key went down (on the tap's thread). True when it's the switcher's, to keep it from the app in front.
-pub fn on_key(keycode: i64, flags: u64) -> bool {
+/// Windows shortcuts: Option+Tab switches and Cmd+Tab opens Mission Control. Only while the switcher catches keys.
+pub fn set_windows_keys(on: bool) {
+    WINDOWS_KEYS.store(on, Ordering::Relaxed);
+}
+
+/// Off while Mission Control shows: keys are still caught then with Windows shortcuts on, so Cmd+Tab closes it
+/// again, but the switcher stays down.
+pub fn set_may_show(on: bool) {
+    MAY_SHOW.store(on, Ordering::Relaxed);
+}
+
+/// What a key opens while no switcher is up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opens {
+    /// The switcher, held open by `hold`.
+    Switcher {
+        hold: u64,
+        back: bool,
+    },
+    MissionControl,
+}
+
+/// `windows` is whether Windows shortcuts are on. Only Tab with exactly the one modifier (and Shift) opens anything,
+/// so Control+Tab, Cmd+Option+Tab and the rest stay the app's.
+fn opens(keycode: i64, flags: u64, windows: bool) -> Option<Opens> {
+    if keycode != TAB {
+        return None;
+    }
+    let back = flags & SHIFT != 0;
+    match (flags & (COMMAND | CONTROL | OPTION), windows) {
+        (COMMAND, false) => Some(Opens::Switcher { hold: COMMAND, back }),
+        (OPTION, true) => Some(Opens::Switcher { hold: OPTION, back }),
+        (COMMAND, true) => Some(Opens::MissionControl),
+        _ => None,
+    }
+}
+
+/// A key went down (on the tap's thread). True when it's the switcher's, to keep it from the app in front. `repeat`
+/// is a key held down typing again.
+pub fn on_key(keycode: i64, flags: u64, repeat: bool) -> bool {
     if !CATCHING.load(Ordering::Relaxed) {
         return false;
     }
     let shift = flags & SHIFT != 0;
     if !ACTIVE.load(Ordering::Relaxed) {
-        if keycode == 48 && flags & COMMAND != 0 && flags & (CONTROL | OPTION) == 0 {
-            ACTIVE.store(true, Ordering::Relaxed);
-            push(if shift { Key::Prev } else { Key::Next });
-            return true;
-        }
-        return false;
+        return match opens(keycode, flags, WINDOWS_KEYS.load(Ordering::Relaxed)) {
+            Some(Opens::Switcher { hold, back }) if MAY_SHOW.load(Ordering::Relaxed) => {
+                HOLDING.store(hold, Ordering::Relaxed);
+                ACTIVE.store(true, Ordering::Relaxed);
+                push(if back { Key::Prev } else { Key::Next });
+                true
+            }
+            // Held down, it opens once; pressed again, it closes, as Task View does.
+            Some(Opens::MissionControl) => {
+                if !repeat {
+                    crate::mac::mission_control();
+                }
+                true
+            }
+            Some(Opens::Switcher { .. }) | None => false,
+        };
     }
     let key = match keycode {
-        48 => {
+        TAB => {
             if shift {
                 Key::Prev
             } else {
@@ -144,9 +201,9 @@ pub fn on_key(keycode: i64, flags: u64) -> bool {
     true
 }
 
-/// The modifier keys changed (on the tap's thread): letting go of Cmd switches.
+/// The modifier keys changed (on the tap's thread): letting go of Cmd (or Option, with Windows shortcuts) switches.
 pub fn on_flags(flags: u64) {
-    if ACTIVE.load(Ordering::Relaxed) && flags & COMMAND == 0 {
+    if ACTIVE.load(Ordering::Relaxed) && flags & HOLDING.load(Ordering::Relaxed) == 0 {
         push(Key::Release);
     }
 }
@@ -562,6 +619,34 @@ mod tests {
 
     fn listed(pid: i32, id: u32, on_screen: bool, at: Pos2) -> Listed {
         Listed { pid, id, on_screen, frame: Rect::from_min_size(at, vec2(800.0, 600.0)) }
+    }
+
+    #[test]
+    fn cmd_tab_opens_the_switcher_until_windows_shortcuts_take_it() {
+        let cmd = |back: bool| Some(Opens::Switcher { hold: COMMAND, back });
+        assert_eq!(opens(TAB, COMMAND, false), cmd(false));
+        assert_eq!(opens(TAB, COMMAND | SHIFT, false), cmd(true), "Shift goes backwards");
+        assert_eq!(opens(TAB, OPTION, false), None, "Option+Tab is the app's");
+        assert_eq!(opens(TAB, COMMAND, true), Some(Opens::MissionControl), "the Windows key and Tab");
+        assert_eq!(opens(TAB, COMMAND | SHIFT, true), Some(Opens::MissionControl));
+        let alt = |back: bool| Some(Opens::Switcher { hold: OPTION, back });
+        assert_eq!(opens(TAB, OPTION, true), alt(false), "Alt+Tab");
+        assert_eq!(opens(TAB, OPTION | SHIFT, true), alt(true));
+    }
+
+    #[test]
+    fn other_chords_stay_the_apps() {
+        for windows in [false, true] {
+            assert_eq!(opens(TAB, 0, windows), None, "a plain Tab");
+            assert_eq!(opens(TAB, SHIFT, windows), None);
+            assert_eq!(opens(TAB, CONTROL, windows), None, "Control+Tab moves between tabs");
+            assert_eq!(opens(TAB, CONTROL | SHIFT, windows), None);
+            assert_eq!(opens(TAB, COMMAND | OPTION, windows), None);
+            assert_eq!(opens(TAB, COMMAND | CONTROL, windows), None);
+            assert_eq!(opens(TAB, OPTION | CONTROL, windows), None);
+            assert_eq!(opens(50, COMMAND, windows), None, "Cmd+` is the app's own windows");
+            assert_eq!(opens(50, OPTION, windows), None);
+        }
     }
 
     #[test]

@@ -64,6 +64,8 @@ pub(super) enum DockRow {
     Pulse,
     #[cfg(not(windows))]
     Switcher,
+    #[cfg(not(windows))]
+    WindowsKeys,
 }
 
 use DockRow::*;
@@ -76,7 +78,7 @@ pub(super) const GROUPS: &[(&str, &[DockRow])] = &[
     ("Behaviour", &[Displays, Fullscreen, Avoid, Previews, Mission]),
     ("Downloads", &[Downloads, StackView, StackSort]),
     ("Animations", &[OpenEffect, MinimizeEffect, MinimizeTime, Pulse]),
-    ("Cmd+Tab", &[Switcher]),
+    ("Cmd+Tab", &[Switcher, WindowsKeys]),
 ];
 /// Windows has no Mission Control or Cmd+Tab rows.
 #[cfg(windows)]
@@ -127,6 +129,8 @@ impl DockRow {
             Pulse => "Music pulse",
             #[cfg(not(windows))]
             Switcher => "Dock's own switcher",
+            #[cfg(not(windows))]
+            WindowsKeys => "Windows shortcuts",
         }
     }
 
@@ -156,6 +160,10 @@ impl DockRow {
             Pulse => PULSE,
             #[cfg(not(windows))]
             Switcher => "Shows on the pointer's screen, only its windows",
+            #[cfg(not(windows))]
+            WindowsKeys if !dock.replace_switcher => "Turn on the dock's own switcher to use this",
+            #[cfg(not(windows))]
+            WindowsKeys => "\u{2325}Tab switches apps, \u{2318}Tab opens Mission Control",
         }
     }
 
@@ -183,6 +191,8 @@ impl DockRow {
             Pulse => "music beat spotify",
             #[cfg(not(windows))]
             Switcher => "cmd tab app switcher alt",
+            #[cfg(not(windows))]
+            WindowsKeys => "alt option tab win windows pc keyboard mission control task view switcher",
         }
     }
 
@@ -272,6 +282,10 @@ impl DockRow {
             #[cfg(not(windows))]
             Switcher => flag(ctx, row, dock.replace_switcher, can)
                 .then_some(DockChange::ReplaceSwitcher(!dock.replace_switcher)),
+            // Only the dock's own switcher takes Option+Tab, so it waits for that one.
+            #[cfg(not(windows))]
+            WindowsKeys => flag(ctx, row, dock.windows_shortcuts, can && dock.replace_switcher)
+                .then_some(DockChange::WindowsShortcuts(!dock.windows_shortcuts)),
         };
         change.map(Action::Dock)
     }
@@ -342,7 +356,45 @@ mod tests {
                 cut.extend(cut_words(&mut harness, *row, &dock).into_iter().map(|words| format!("{row:?}: {words}")));
             }
         }
+        // Its words change with the switcher row above it.
+        #[cfg(not(windows))]
+        for replace_switcher in [false, true] {
+            let dock = DockView { found: true, running: true, replace_switcher, ..DockView::DEFAULT };
+            cut.extend(cut_words(&mut harness, WindowsKeys, &dock).into_iter().map(|words| format!("keys: {words}")));
+        }
         assert!(cut.is_empty(), "{cut:#?}");
+    }
+
+    /// What pressing the Windows shortcuts switch asks for, with the dock's own switcher on or off.
+    #[cfg(not(windows))]
+    fn pressed_keys(replace_switcher: bool) -> Vec<Action> {
+        use crate::pages::harness::{PAGE, press, release};
+        let mut harness = Harness::new();
+        let dock = DockView { found: true, running: true, replace_switcher, ..DockView::DEFAULT };
+        let rect = Rect::from_min_size(PAGE.min, egui::vec2(PAGE.width(), ROW_H));
+        let frame =
+            |harness: &mut Harness, events| harness.frame(events, |ctx| WindowsKeys.paint(ctx, rect, &dock, true));
+        frame(&mut harness, Vec::new());
+        // A greyed-out switch takes no clicks, so it has no place to look up: aim where it sits.
+        let switch = id("Windows shortcuts");
+        let at = if harness.drawn(switch) {
+            harness.rect_of(switch).center()
+        } else {
+            egui::pos2(rect.right() - INSET - 20.0, rect.center().y)
+        };
+        frame(&mut harness, press(at)).into_iter().chain(frame(&mut harness, release(at))).collect()
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn windows_shortcuts_wait_for_the_dock_switcher() {
+        assert_eq!(pressed_keys(true), [Action::Dock(DockChange::WindowsShortcuts(true))]);
+        assert!(pressed_keys(false).is_empty(), "macOS's own switcher can't take Option+Tab");
+        let off = DockView { found: true, replace_switcher: false, ..DockView::DEFAULT };
+        let on = DockView { replace_switcher: true, ..off.clone() };
+        assert!(WindowsKeys.detail(&on).contains("Mission Control"));
+        assert_ne!(WindowsKeys.detail(&off), WindowsKeys.detail(&on), "and says why it's greyed out");
+        assert!(GROUPS.iter().any(|(_, rows)| rows.contains(&WindowsKeys)));
     }
 
     #[test]

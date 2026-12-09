@@ -126,7 +126,8 @@ fn run() -> i32 {
         };
     }
     if let Some(script) = value("--try-switch") {
-        // Types keys for the switcher, through the dock's own event tap: "cmd tab wait wait up".
+        // Types keys for the switcher, through the dock's own event tap: "cmd tab wait wait up", or "opt tab wait up"
+        // with Windows shortcuts on.
         let Some(pid) = lifecycle::running_instance(&lifecycle::data_dir()) else { return 1 };
         let _ = std::fs::write(lifecycle::data_dir().join("try-switch"), script);
         unsafe { libc::kill(pid, libc::SIGUSR2) };

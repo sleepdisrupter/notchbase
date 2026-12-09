@@ -256,7 +256,7 @@ macOS only, from the **Dock** tile. It shows [notchbase dock](../dock/README.md)
 | Appearance | Position (Left, Bottom or Right: the edge of the screen it stands on), Icon size (16 to 96 pt), Magnification, Glass (Light, Smoked, Dark), App names |
 | Behaviour | Hide in full screen, Keep windows clear, Window previews, Mission Control (Stay or Fade) |
 | Animations | Open effect, Minimize effect (Liquid or macOS), Minimize time (0.25 to 0.8 s, Liquid only) |
-| Cmd+Tab | Dock's own switcher |
+| Cmd+Tab | Dock's own switcher, Windows shortcuts (⌥Tab switches apps and ⌘Tab opens Mission Control; greyed out while the dock's own switcher is off) |
 
 The rows stay greyed out until the dock has run once and written its file. The one-time **Meet notchbase dock** notice (`notch/notice/dock_intro.rs`, preview `dock-intro`) leads here from **Turn On**. The `dock-settings` preview opens this view directly.
 

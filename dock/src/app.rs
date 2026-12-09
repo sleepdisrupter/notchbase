@@ -858,7 +858,14 @@ impl App {
         self.step_stack_keys();
         let liquid = self.dock.config.minimize_effect == crate::config::MinimizeEffect::Liquid;
         crate::titlebar::catch_minimize(catching && liquid);
-        crate::switcher::set_catching(catching && self.dock.config.replace_switcher && crate::titlebar::start());
+        crate::switcher::set_windows_keys(self.dock.config.windows_shortcuts);
+        crate::switcher::set_may_show(!self.away);
+        // With Windows shortcuts, keys stay caught while Mission Control shows (the dock is away then), so a second
+        // Cmd+Tab closes it, as on Windows, rather than bringing up macOS's switcher.
+        let windows_keys = self.dock.config.windows_shortcuts && self.overlay.is_some();
+        crate::switcher::set_catching(
+            (catching || windows_keys) && self.dock.config.replace_switcher && crate::titlebar::start(),
+        );
         self.step_switcher_keys();
         if catching {
             crate::titlebar::start();

@@ -24,6 +24,8 @@ pub struct DockView {
     /// Seconds.
     pub minimize_duration: f32,
     pub replace_switcher: bool,
+    /// The PC's keys for the dock's switcher: Option+Tab switches apps, Cmd+Tab opens Mission Control.
+    pub windows_shortcuts: bool,
     /// Spotify's or Music's icon swells on the beat while it plays.
     pub music_pulse: bool,
     /// Downloads as a stack on the right.
@@ -58,6 +60,7 @@ impl DockView {
         minimize_liquid: true,
         minimize_duration: 0.4,
         replace_switcher: true,
+        windows_shortcuts: false,
         music_pulse: true,
         show_downloads: true,
         stack_view: DockStackView::Automatic,
@@ -164,6 +167,9 @@ pub enum DockChange {
     /// macOS only: the Windows dock has no switcher of its own.
     #[cfg_attr(windows, allow(dead_code))]
     ReplaceSwitcher(bool),
+    /// macOS only, like the switcher it changes the keys of.
+    #[cfg_attr(windows, allow(dead_code))]
+    WindowsShortcuts(bool),
     MusicPulse(bool),
     ShowDownloads(bool),
     StackView(DockStackView),

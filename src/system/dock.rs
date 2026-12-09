@@ -220,6 +220,7 @@ pub(crate) fn view_of(object: Option<&Map<String, Value>>) -> DockView {
         minimize_liquid: text("minimize_effect") != Some("system"),
         minimize_duration: number("minimize_duration", base.minimize_duration).clamp(0.15, 1.5),
         replace_switcher: flag("replace_switcher", base.replace_switcher),
+        windows_shortcuts: flag("windows_shortcuts", base.windows_shortcuts),
         music_pulse: flag("music_pulse", base.music_pulse),
         show_downloads: flag("show_downloads", base.show_downloads),
         stack_view: DockStackView::ALL
@@ -267,6 +268,7 @@ pub(crate) fn write_change(o: &mut Map<String, Value>, change: &DockChange) {
         DockChange::MinimizeLiquid(on) => set("minimize_effect", Value::from(if *on { "liquid" } else { "system" })),
         DockChange::MinimizeDuration(seconds) => set("minimize_duration", number(seconds.clamp(0.15, 1.5))),
         DockChange::ReplaceSwitcher(on) => set("replace_switcher", Value::Bool(*on)),
+        DockChange::WindowsShortcuts(on) => set("windows_shortcuts", Value::Bool(*on)),
         DockChange::MusicPulse(on) => set("music_pulse", Value::Bool(*on)),
         DockChange::ShowDownloads(on) => set("show_downloads", Value::Bool(*on)),
         DockChange::StackView(view) => set("stack_view", Value::from(view.key())),
@@ -656,6 +658,9 @@ mod tests {
         write_change(&mut o, &DockChange::ShowDownloads(false));
         assert_eq!(o["show_downloads"], Value::Bool(false));
         assert!(!view_of(Some(&o)).show_downloads);
+        write_change(&mut o, &DockChange::WindowsShortcuts(true));
+        assert_eq!(o["windows_shortcuts"], Value::Bool(true), "the name the dock reads");
+        assert!(view_of(Some(&o)).windows_shortcuts);
         assert!(view.music_pulse, "the music pulse is on unless turned off");
         write_change(&mut o, &DockChange::MusicPulse(false));
         assert_eq!(o["music_pulse"], false);
@@ -677,6 +682,7 @@ mod tests {
         let view = view_of(Some(&older));
         assert!(!view.launch_pop, "an older file's false means off");
         assert!(view.hide_in_fullscreen && view.replace_switcher && view.minimize_liquid);
+        assert!(!view.windows_shortcuts, "Cmd+Tab stays the Mac's until asked");
         assert_eq!(view.minimize_duration, 0.4);
     }
 
