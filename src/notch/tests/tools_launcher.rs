@@ -192,6 +192,50 @@ fn crowded_row_scrolls_sideways() {
 }
 
 #[test]
+fn crowded_row_scrolls_with_wheel() {
+    let (rig, mut n) = crowded();
+    let keys = shortcuts(None);
+    let row = n.content_rect(Page::Tools);
+    rig.frame(&mut n, &keys, vec![egui::Event::PointerMoved(row.center())]);
+
+    let smooth_wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -80.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(&mut n, &keys, vec![smooth_wheel]);
+    assert_eq!(n.pages.tools.scroll(), 80.0, "smooth vertical scroll wheel moves the row right");
+    assert_eq!(n.pager.page, Page::Tools);
+
+    let fractional = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -0.5),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(&mut n, &keys, vec![fractional]);
+    assert_eq!(n.pages.tools.scroll(), 100.0, "macOS fractional line wheel scrolls the row too");
+
+    let notch = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, 1.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(&mut n, &keys, vec![notch]);
+    for _ in 0..SETTLING_FRAMES {
+        rig.frame(&mut n, &keys, Vec::new());
+    }
+    let expected = 100.0 - row.width() / PEEKING;
+    assert!(
+        (n.pages.tools.scroll() - expected).abs() < 0.1,
+        "discrete notch scrolls by one icon: {}",
+        n.pages.tools.scroll()
+    );
+}
+
+#[test]
 fn fitting_row_ignores_swipes() {
     let rig = Rig::new();
     let mut n = opened(&rig);

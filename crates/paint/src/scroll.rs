@@ -30,6 +30,15 @@ impl Wheel {
         }
     }
 
+    /// Sideways motion, or vertical too when nothing behind scrolls vertically.
+    pub fn either(&self) -> f32 {
+        match self.smooth {
+            false => self.y + self.x,
+            true if self.x.abs() > self.y.abs() => self.x,
+            true => self.y,
+        }
+    }
+
     fn add(&mut self, unit: MouseWheelUnit, delta: egui::Vec2) {
         let scale = match unit {
             MouseWheelUnit::Point => 1.0 / POINTS_PER_NOTCH,
@@ -210,7 +219,11 @@ mod tests {
     #[test]
     fn wheel_drives_sideways_controls() {
         let notch = Wheel { x: 0.0, y: -1.0, smooth: false };
-        assert_eq!((notch.across(), notch.down()), (-1.0, -1.0));
+        assert_eq!((notch.across(), notch.down(), notch.either()), (-1.0, -1.0, -1.0));
+        let vertical = Wheel { x: 0.2, y: -1.5, smooth: true };
+        assert_eq!((vertical.across(), vertical.either()), (0.0, -1.5));
+        let sideways = Wheel { x: -2.0, y: 0.3, smooth: true };
+        assert_eq!(sideways.either(), -2.0);
     }
 
     #[test]

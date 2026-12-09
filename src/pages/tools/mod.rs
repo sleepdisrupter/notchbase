@@ -327,7 +327,8 @@ impl ToolsPage {
         let reach = strip.reach();
         if live && strip.scrolls() && ctx.ui.rect_contains_pointer(strip.rect) {
             let wheel = scroll::read(ctx.ui);
-            let across = scroll::take(ctx.ui, wheel.across());
+            let moved = if scroll::page_scrolls(ctx.ui) { wheel.across() } else { wheel.either() };
+            let across = scroll::take(ctx.ui, moved);
             match (across, wheel.smooth) {
                 (0.0, _) => {}
                 (across, true) => {
