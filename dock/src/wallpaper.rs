@@ -97,6 +97,9 @@ impl Watch {
                 let seen = objc2::rc::autoreleasepool(|_| {
                     crate::windows::desktop_picture(target.display, target.window, size)
                 });
+                if seen.is_none() {
+                    log_miss(&target);
+                }
                 state.store(health.look(seen.is_some()), Ordering::Relaxed);
                 let Some(mut rgba) = seen else { continue };
                 if let Some((was, before)) = &shown
@@ -127,17 +130,21 @@ impl Drop for Watch {
     }
 }
 
-/// Counts failed looks, so one that fails in passing (a Space sliding by) doesn't switch to the file.
+/// Tells whether the screen can be read at all. Only a screen that has never been readable (no Screen Recording)
+/// hands over to the picture's file; once it has been read, a look that fails (a full-screen app, a Space sliding by)
+/// keeps the last picture, since the file is often the stock default and would put the wrong glass over the right one.
 #[derive(Default)]
 struct Health {
     failed: u32,
+    worked: bool,
 }
 
 impl Health {
     /// Takes one look's outcome; says whether to go by the screen or by the file.
     fn look(&mut self, worked: bool) -> u8 {
+        self.worked |= worked;
         self.failed = if worked { 0 } else { self.failed.saturating_add(1) };
-        if self.failed == 0 {
+        if self.worked || self.failed == 0 {
             LIVE
         } else if self.failed >= GIVE_UP {
             FILE
@@ -155,6 +162,13 @@ fn differs(before: &[u8], now: &[u8]) -> bool {
     let pairs = || before.as_chunks::<4>().0.iter().zip(now.as_chunks::<4>().0);
     let total: u64 = pairs().map(|(a, b)| (0..3).map(|c| u64::from(a[c].abs_diff(b[c]))).sum::<u64>()).sum();
     total as f32 / (pairs().count() * 3) as f32 >= DRIFT
+}
+
+/// With `NOTCHBASE_DOCK_LOG_WALLPAPER` set, says a look at the screen that found no picture.
+fn log_miss(target: &Target) {
+    if std::env::var_os("NOTCHBASE_DOCK_LOG_WALLPAPER").is_some() {
+        eprintln!("wallpaper display {}: no picture on screen", target.display);
+    }
 }
 
 /// With `NOTCHBASE_DOCK_LOG_WALLPAPER` set, says each picture the glass is built from: where, and its mean colour.
@@ -387,14 +401,18 @@ mod tests {
     }
 
     #[test]
-    fn a_few_failed_looks_in_a_row_hand_over_to_the_file() {
-        let mut health = Health::default();
-        assert_eq!(health.look(true), LIVE);
+    fn only_a_screen_that_never_worked_hands_over_to_the_file() {
+        let mut never = Health::default();
         for _ in 0..GIVE_UP - 1 {
-            assert_ne!(health.look(false), FILE, "a Space sliding by is not a missing permission");
+            assert_ne!(never.look(false), FILE, "a few failed looks are not a missing permission yet");
         }
-        assert_eq!(health.look(false), FILE);
-        assert_eq!(health.look(true), LIVE, "and the screen is back at the first look that works");
+        assert_eq!(never.look(false), FILE);
+        assert_eq!(never.look(true), LIVE, "and the screen is back at the first look that works");
+        let mut worked = Health::default();
+        assert_eq!(worked.look(true), LIVE);
+        for _ in 0..100 {
+            assert_eq!(worked.look(false), LIVE, "after a full-screen app or a Space change the last picture stays");
+        }
     }
 
     #[test]
