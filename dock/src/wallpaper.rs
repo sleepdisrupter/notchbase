@@ -1,10 +1,18 @@
 //! The glass's stand-in for Mission Control. There the system can't blur what's behind the dock and shows flat grey,
 //! so the dock draws its own: the desktop picture, cropped to the dock's window as the screen shows it, scaled down
-//! and blurred like the live blur. It's built ahead of time on a thread of its own, whenever the picture, its file or
-//! the window changes, so it's ready the moment Mission Control opens.
+//! and blurred like the live blur.
+//!
+//! The picture is read off the screen: macOS keeps a Wallpaper window for each display, whatever the desktop shows
+//! (a photo, a colour, a dynamic or an aerial picture, on whichever Space), and a thread of its own looks at the part
+//! behind the dock a few times a second, so a new wallpaper reaches Mission Control within a moment. Without Screen
+//! Recording it falls back on the picture's file, which macOS names only for photos and sometimes wrongly.
 
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use winit::event_loop::EventLoopProxy;
 
 use objc2::AnyThread as _;
 use objc2::MainThreadMarker;
@@ -23,6 +31,14 @@ const STEP: f64 = 4.0;
 const BLUR_PX: usize = 5;
 /// The live blur keeps a little more colour than a plain average does.
 const SATURATION: f32 = 1.15;
+/// How often the screen's picture is looked at: a new wallpaper shows in Mission Control about this soon, and macOS's
+/// own crossfade to it (a second or so) is followed along the way.
+const LOOK_EVERY: Duration = Duration::from_millis(220);
+/// The picture is built again once it has drifted this far from the one shown (an average of the colour channels, out
+/// of 255): a slow aerial film moves the glass now and then and not on every look.
+const DRIFT: f32 = 2.0;
+/// Failed looks in a row before the picture's file is trusted instead.
+const GIVE_UP: u32 = 4;
 
 /// Which picture to draw and where the window sits: when this changes, the picture is built again.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +57,179 @@ pub struct Source {
 pub struct Picture {
     pub rgba: Vec<u8>,
     pub size: [usize; 2],
+}
+
+/// The dock window a picture is for: its display (the number AppKit and Quartz share) and the window's top left and
+/// size in points from that display's top left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Target {
+    pub display: u32,
+    pub window: [f64; 4],
+}
+
+/// Whether the live look at the screen works: not known before the first look, working, or not (no permission).
+const UNKNOWN: u8 = 0;
+const LIVE: u8 = 1;
+const FILE: u8 = 2;
+
+/// A thread of its own that looks at the screen's desktop picture behind one dock window and hands over a new blurred
+/// picture whenever it changes. It stops when this is dropped.
+struct Watch {
+    aim: Arc<Mutex<Option<Target>>>,
+    state: Arc<AtomicU8>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Watch {
+    /// `pause` is set while Mission Control shows: what it does to the screen is not the wallpaper's to follow.
+    fn start(built: Arc<Mutex<Option<Picture>>>, pause: Arc<AtomicBool>, proxy: EventLoopProxy<()>) -> Self {
+        let watch = Self { aim: Arc::default(), state: Arc::new(AtomicU8::new(UNKNOWN)), stop: Arc::default() };
+        let (aim, state, stop) = (Arc::clone(&watch.aim), Arc::clone(&watch.state), Arc::clone(&watch.stop));
+        let _ = std::thread::Builder::new().name("wallpaper".into()).spawn(move || {
+            let mut shown: Option<(Target, Vec<u8>)> = None;
+            let mut health = Health::default();
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(LOOK_EVERY);
+                let target = aim.lock().ok().and_then(|aim| *aim);
+                let Some(target) = target.filter(|_| !pause.load(Ordering::Relaxed)) else { continue };
+                let [_, _, ww, wh] = target.window;
+                let size = [(ww / STEP).ceil() as usize, (wh / STEP).ceil() as usize];
+                let seen = objc2::rc::autoreleasepool(|_| {
+                    crate::windows::desktop_picture(target.display, target.window, size)
+                });
+                state.store(health.look(seen.is_some()), Ordering::Relaxed);
+                let Some(mut rgba) = seen else { continue };
+                if let Some((was, before)) = &shown
+                    && *was == target
+                    && !differs(before, &rgba)
+                {
+                    continue;
+                }
+                let raw = rgba.clone();
+                finish(&mut rgba, size);
+                log_picture(&target, &rgba);
+                shown = Some((target, raw));
+                if let Ok(mut slot) = built.lock() {
+                    *slot = Some(Picture { rgba, size });
+                    if proxy.send_event(()).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        watch
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Counts failed looks, so one that fails in passing (a Space sliding by) doesn't switch to the file.
+#[derive(Default)]
+struct Health {
+    failed: u32,
+}
+
+impl Health {
+    /// Takes one look's outcome; says whether to go by the screen or by the file.
+    fn look(&mut self, worked: bool) -> u8 {
+        self.failed = if worked { 0 } else { self.failed.saturating_add(1) };
+        if self.failed == 0 {
+            LIVE
+        } else if self.failed >= GIVE_UP {
+            FILE
+        } else {
+            UNKNOWN
+        }
+    }
+}
+
+/// Whether `now` is far enough from `before` (the same size, premultiplied RGBA) to build the picture again.
+fn differs(before: &[u8], now: &[u8]) -> bool {
+    if before.len() != now.len() || now.is_empty() {
+        return true;
+    }
+    let pairs = || before.as_chunks::<4>().0.iter().zip(now.as_chunks::<4>().0);
+    let total: u64 = pairs().map(|(a, b)| (0..3).map(|c| u64::from(a[c].abs_diff(b[c]))).sum::<u64>()).sum();
+    total as f32 / (pairs().count() * 3) as f32 >= DRIFT
+}
+
+/// With `NOTCHBASE_DOCK_LOG_WALLPAPER` set, says each picture the glass is built from: where, and its mean colour.
+fn log_picture(target: &Target, rgba: &[u8]) {
+    if std::env::var_os("NOTCHBASE_DOCK_LOG_WALLPAPER").is_none() {
+        return;
+    }
+    let pixels = (rgba.len() / 4).max(1) as u64;
+    let mean = |c: usize| rgba.as_chunks::<4>().0.iter().map(|px| u64::from(px[c])).sum::<u64>() / pixels;
+    eprintln!(
+        "wallpaper display {} window {:?}: mean colour {} {} {}",
+        target.display,
+        target.window,
+        mean(0),
+        mean(1),
+        mean(2)
+    );
+}
+
+/// One dock window's desktop picture: kept up to date by the look at the screen, or by the picture's file where
+/// that can't be read.
+pub struct Desktop {
+    source: Option<Source>,
+    built: Arc<Mutex<Option<Picture>>>,
+    watch: Watch,
+}
+
+impl Desktop {
+    pub fn new(pause: Arc<AtomicBool>, proxy: &EventLoopProxy<()>) -> Self {
+        let built = Arc::new(Mutex::new(None));
+        let watch = Watch::start(Arc::clone(&built), pause, proxy.clone());
+        Self { source: None, built, watch }
+    }
+
+    /// The picture built since the last call, if there is one.
+    pub fn take(&self) -> Option<Picture> {
+        self.built.lock().ok().and_then(|mut built| built.take())
+    }
+
+    /// Looks after the picture for the window `target`: points the look at it, or, with nothing to see there, builds
+    /// the picture from its file when that changed. Main thread only.
+    pub fn follow(&mut self, target: Option<Target>, proxy: &EventLoopProxy<()>) {
+        if let Ok(mut aim) = self.watch.aim.lock() {
+            *aim = target;
+        }
+        let Some(target) = target else { return };
+        // Until the look has failed a few times in a row, the screen is trusted: a file built meanwhile could land
+        // after the screen's picture and put the wrong one over it.
+        if self.watch.state.load(Ordering::Relaxed) != FILE {
+            self.source = None;
+            return;
+        }
+        let source = source(target.display, target.window);
+        if source == self.source {
+            return;
+        }
+        self.source.clone_from(&source);
+        let Some(source) = source else { return };
+        let built = Arc::clone(&self.built);
+        let proxy = proxy.clone();
+        let _ = std::thread::Builder::new().name("wallpaper file".into()).spawn(move || {
+            if let Some(picture) = objc2::rc::autoreleasepool(|_| render(&source))
+                && let Ok(mut slot) = built.lock()
+            {
+                *slot = Some(picture);
+                let _ = proxy.send_event(());
+            }
+        });
+    }
+}
+
+/// Blurs and colours a drawn picture the way the live glass looks.
+fn finish(rgba: &mut [u8], size: [usize; 2]) {
+    blur(rgba, size[0], size[1]);
+    saturate(rgba, SATURATION);
 }
 
 /// Display `display`'s desktop picture now (the main screen's if it's not found), for the window at `window` (top
@@ -103,8 +292,7 @@ pub fn render(source: &Source) -> Option<Picture> {
         CGContext::draw_image(Some(&context), rect, Some(&cg));
         Some(())
     })?;
-    blur(&mut rgba, w, h);
-    saturate(&mut rgba, SATURATION);
+    finish(&mut rgba, [w, h]);
     Some(Picture { rgba, size: [w, h] })
 }
 
@@ -184,6 +372,29 @@ mod tests {
         assert_eq!(rgba[3], 255, "and it stays opaque");
         assert!(at(w / 2 - 1) < 160 && at(w / 2) > 40, "the edge is soft: {} {}", at(w / 2 - 1), at(w / 2));
         assert!(at(w / 2 - 1) > at(w / 2), "and still runs the right way");
+    }
+
+    #[test]
+    fn the_picture_is_built_again_only_once_it_has_changed() {
+        let black = [0u8, 0, 0, 255].repeat(64);
+        let grey = [40u8, 40, 40, 255].repeat(64);
+        assert!(differs(&black, &grey), "another wallpaper");
+        assert!(!differs(&black, &black), "the same one");
+        let flicker = [1u8, 0, 1, 255].repeat(64);
+        assert!(!differs(&black, &flicker), "a slow film's drift between two looks isn't worth a new picture");
+        assert!(differs(&black, &black[4..]), "a different size always is");
+        assert!(differs(&[], &[]), "and nothing to compare with never matches");
+    }
+
+    #[test]
+    fn a_few_failed_looks_in_a_row_hand_over_to_the_file() {
+        let mut health = Health::default();
+        assert_eq!(health.look(true), LIVE);
+        for _ in 0..GIVE_UP - 1 {
+            assert_ne!(health.look(false), FILE, "a Space sliding by is not a missing permission");
+        }
+        assert_eq!(health.look(false), FILE);
+        assert_eq!(health.look(true), LIVE, "and the screen is back at the first look that works");
     }
 
     #[test]

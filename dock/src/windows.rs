@@ -890,9 +890,119 @@ pub fn top_window_at(at: egui::Pos2) -> Option<Rect> {
     })
 }
 
+/// The layer macOS draws each display's "Wallpaper" window on, just under the desktop's icons.
+const WALLPAPER_LAYER: i64 = -2_147_483_624;
+
+/// Whether a window is the one macOS draws `display`'s desktop picture in: named Wallpaper (or, where names are
+/// withheld, on the wallpaper layer) and exactly as big as the display. Frames are `[x, y, width, height]`.
+fn is_wallpaper(name: Option<&str>, layer: i64, frame: [f64; 4], display: [f64; 4]) -> bool {
+    let named = match name {
+        Some(name) => name.starts_with("Wallpaper"),
+        None => layer == WALLPAPER_LAYER,
+    };
+    named && frame.iter().zip(display).all(|(a, b)| (a - b).abs() < 1.0)
+}
+
+/// Where `area` (`[x, y, width, height]` in points from `display`'s top left) sits in global top-left points.
+fn capture_rect(display: [f64; 4], area: [f64; 4]) -> CGRect {
+    CGRect::new(CGPoint::new(display[0] + area[0], display[1] + area[1]), CGSize::new(area[2], area[3]))
+}
+
+/// The id of the window macOS draws `display`'s desktop picture in. It is there for a photo, a colour, a dynamic or
+/// an aerial picture alike, on whichever Space the display shows.
+fn wallpaper_window(display: [f64; 4]) -> Option<u32> {
+    const ON_SCREEN_ONLY: u32 = 1 << 0;
+    autoreleasepool(|_| {
+        let raw = unsafe { CGWindowListCopyWindowInfo(ON_SCREEN_ONLY, 0) };
+        if raw.is_null() {
+            return None;
+        }
+        let list: &NSArray<AnyObject> = unsafe { &*(raw as *const NSArray<AnyObject>) };
+        let found = list.iter().find_map(|entry| {
+            let entry = dict(&entry)?;
+            let num = |key: &NSString| entry.objectForKey(key)?.downcast::<NSNumber>().ok();
+            let layer = num(ns_string!("kCGWindowLayer"))?.longLongValue();
+            let name = entry
+                .objectForKey(ns_string!("kCGWindowName"))
+                .and_then(|t| t.downcast::<NSString>().ok())
+                .map(|t| t.to_string());
+            let bounds = entry.objectForKey(ns_string!("kCGWindowBounds"))?;
+            let bounds = dict(&bounds)?;
+            let f = |key: &NSString| bounds.objectForKey(key)?.downcast::<NSNumber>().ok().map(|n| n.doubleValue());
+            let frame = [f(ns_string!("X"))?, f(ns_string!("Y"))?, f(ns_string!("Width"))?, f(ns_string!("Height"))?];
+            is_wallpaper(name.as_deref(), layer, frame, display)
+                .then(|| num(ns_string!("kCGWindowNumber")).map(|n| n.intValue() as u32))
+                .flatten()
+        });
+        unsafe { CFRelease(raw) };
+        found
+    })
+}
+
+/// The desktop picture exactly as the screen shows it, whatever it is: `area` (`[x, y, width, height]`, points from
+/// `display`'s top left) drawn into `size` pixels, premultiplied RGBA, the area's top row first. None where the
+/// window can't be found or read (no Screen Recording permission), so a caller can fall back on the picture's file.
+/// Needs no main thread.
+pub fn desktop_picture(display: u32, area: [f64; 4], size: [usize; 2]) -> Option<Vec<u8>> {
+    const RGBA: u32 = CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0;
+    let [w, h] = size;
+    let bounds = unsafe { CGDisplayBounds(display) };
+    if w == 0 || h == 0 || bounds.size.width < 1.0 || area[2] < 1.0 || area[3] < 1.0 {
+        return None;
+    }
+    let bounds = [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height];
+    let create = create_image()?;
+    autoreleasepool(|_| {
+        let id = wallpaper_window(bounds)?;
+        let raw =
+            unsafe { create(capture_rect(bounds, area), INCLUDING_WINDOW, id, IGNORE_FRAMING | NOMINAL_RESOLUTION) };
+        if raw.is_null() {
+            return None;
+        }
+        let image: &CGImage = unsafe { &*raw };
+        let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+        let mut rgba = vec![0u8; w * h * 4];
+        let context = space.and_then(|space| unsafe {
+            CGBitmapContextCreate(rgba.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), RGBA)
+        });
+        let drawn = context.is_some_and(|context| {
+            CGContext::set_interpolation_quality(Some(&context), CGInterpolationQuality::High);
+            // Black underneath, so the part of the area past the screen's edge is black rather than clear.
+            CGContext::set_rgb_fill_color(Some(&context), 0.0, 0.0, 0.0, 1.0);
+            let all = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as CGFloat, h as CGFloat));
+            CGContext::fill_rect(Some(&context), all);
+            CGContext::draw_image(Some(&context), all, Some(image));
+            true
+        });
+        unsafe { CFRelease(raw.cast()) };
+        drawn.then_some(rgba)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wallpaper_window_is_the_one_as_big_as_its_display() {
+        let main = [0.0, 0.0, 1920.0, 1080.0];
+        let side = [-1080.0, -533.0, 1080.0, 1920.0];
+        assert!(is_wallpaper(Some("Wallpaper"), WALLPAPER_LAYER, main, main));
+        assert!(is_wallpaper(Some("Wallpaper-5C3E"), WALLPAPER_LAYER, side, side), "one per display, named by it");
+        assert!(!is_wallpaper(Some("Wallpaper"), WALLPAPER_LAYER, side, main), "another display's");
+        assert!(!is_wallpaper(Some("Finder"), WALLPAPER_LAYER, main, main), "a window of the same size");
+        assert!(is_wallpaper(None, WALLPAPER_LAYER, main, main), "names are withheld without permission");
+        assert!(!is_wallpaper(None, 0, main, main), "and then only the wallpaper layer counts");
+    }
+
+    #[test]
+    fn the_area_is_found_from_the_displays_own_corner() {
+        // A display left of the main one has a negative origin; the dock's window sits along its bottom.
+        let side = [-1080.0, -533.0, 1080.0, 1920.0];
+        let rect = capture_rect(side, [100.0, 1700.0, 800.0, 220.0]);
+        assert_eq!((rect.origin.x, rect.origin.y), (-980.0, 1167.0));
+        assert_eq!((rect.size.width, rect.size.height), (800.0, 220.0));
+    }
 
     #[test]
     fn finds_the_main_display_space() {

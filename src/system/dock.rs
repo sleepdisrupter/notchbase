@@ -89,6 +89,18 @@ impl DockLink {
         });
     }
 
+    /// Starts the dock over, off the main thread: whatever is running, a stuck dock or a stray copy the pid file doesn't
+    /// know included, is stopped, and a fresh one starts and takes the macOS Dock over again. Its own file is left
+    /// alone, so the pinned apps and every setting stay. It starts even where nothing was running.
+    pub(crate) fn reset(&mut self) {
+        let dir = self.dir.clone();
+        let _ = std::thread::Builder::new().name("dock reset".into()).spawn(move || {
+            force_stop(&dir);
+            start();
+        });
+        self.view.running = SUPPORTED;
+    }
+
     /// Reads the file again now, so a page opened right away shows it as it is.
     pub(crate) fn reload_now(&mut self) {
         self.looked = None;
@@ -105,6 +117,10 @@ impl DockLink {
 
     /// Applies `change`: written to `dock.json` (the dock picks it up), or the dock started or quit.
     pub(crate) fn apply(&mut self, change: &DockChange) {
+        if matches!(change, DockChange::Reset) {
+            self.reset();
+            return;
+        }
         if let DockChange::Running(on) = change {
             if *on {
                 start()
@@ -241,7 +257,7 @@ pub(crate) fn write_change(o: &mut Map<String, Value>, change: &DockChange) {
     };
     let number = |n: f32| Value::from((f64::from(n) * 100.0).round() / 100.0);
     match change {
-        DockChange::Running(_) => {}
+        DockChange::Running(_) | DockChange::Reset => {}
         DockChange::Side(side) => set("side", Value::from(side.key())),
         DockChange::TileSize(size) => {
             let size = size.clamp(16.0, 128.0).round();
@@ -381,6 +397,31 @@ fn make_way(dir: &Path) -> bool {
 fn make_way(_: &Path) -> bool {
     false
 }
+
+/// Stops every dock there is: the one the pid file names gets to hand over (so the macOS Dock stays hidden between the
+/// two), and anything of the dock's still alive after that, a copy it doesn't name too, is killed. The files a stopped
+/// dock leaves behind are cleared; the macOS Dock's own settings are saved in `saved-dock.json`, which the next dock
+/// restores from if this one went without cleaning up.
+#[cfg(target_os = "macos")]
+fn force_stop(dir: &Path) {
+    make_way(dir);
+    let _ = std::process::Command::new("/usr/bin/pkill")
+        .args(["-9", "-x", "notchbase-dock"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    // A note left for a dock that is gone would make the next one think it is being replaced.
+    let _ = std::fs::remove_file(dir.join(HANDOVER_FILE));
+    if !running(dir) {
+        let _ = std::fs::remove_file(dir.join(PID_FILE));
+    }
+    // Gives the system a breath to let go of the dock's windows and its hold on the screen's edge.
+    std::thread::sleep(Duration::from_millis(250));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn force_stop(_: &Path) {}
 
 #[cfg(target_os = "macos")]
 fn running(dir: &Path) -> bool {
@@ -673,6 +714,15 @@ mod tests {
         write_change(&mut o, &DockChange::AllDisplays(false));
         assert_eq!(o["displays"], "primary");
         assert!(!view_of(Some(&o)).all_displays);
+    }
+
+    #[test]
+    fn a_reset_leaves_the_file_as_it_is() {
+        let mut o = Map::new();
+        o.insert("tile_size".into(), Value::from(64));
+        let before = o.clone();
+        write_change(&mut o, &DockChange::Reset);
+        assert_eq!(o, before, "the pinned apps and settings stay");
     }
 
     #[test]

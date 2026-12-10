@@ -149,6 +149,8 @@ impl DockStackSort {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DockChange {
     Running(bool),
+    /// Stops the dock for good measure, even a stuck one, and starts a fresh one. Its settings stay.
+    Reset,
     Side(DockSide),
     TileSize(f32),
     Magnification(bool),

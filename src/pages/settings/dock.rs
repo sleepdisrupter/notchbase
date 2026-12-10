@@ -3,7 +3,7 @@
 
 use egui::{Id, Rect, pos2};
 
-use super::rows::{CHOICE, INSET, Row, Toggle, paint_text, stepper, toggled};
+use super::rows::{CHOICE, INSET, Row, Toggle, paint_text, pill, pill_width, stepper, toggled};
 use super::search::Said;
 #[cfg(not(windows))]
 use crate::bridge::DockMissionControl;
@@ -40,10 +40,14 @@ mod words {
 }
 use words::*;
 
+const RESET: &str = "Reset";
+const RESET_DETAIL: &str = "Quit and start fresh, even if stuck. Apps and settings stay";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DockRow {
     Running,
     Asks,
+    Reset,
     Side,
     Size,
     Magnify,
@@ -70,8 +74,9 @@ pub(super) enum DockRow {
 
 use DockRow::*;
 
-/// The switch and the row that says what the system asks the dock for, then each group under its heading.
-pub(super) const TOP: &[DockRow] = &[Running, Asks];
+/// The switch, the row that says what the system asks the dock for and the one that starts it over, then each group
+/// under its heading.
+pub(super) const TOP: &[DockRow] = &[Running, Asks, Reset];
 #[cfg(not(windows))]
 pub(super) const GROUPS: &[(&str, &[DockRow])] = &[
     ("Appearance", &[Side, Size, Magnify, Glass, Names]),
@@ -109,6 +114,7 @@ impl DockRow {
         match self {
             Running => "notchbase dock",
             Asks => SECOND_ROW,
+            Reset => "Reset dock",
             Side => "Position",
             Size => "Icon size",
             Magnify => "Magnification",
@@ -140,6 +146,7 @@ impl DockRow {
             Running => PITCH,
             Asks if dock.running => USES,
             Asks => ASKS,
+            Reset => RESET_DETAIL,
             Side => "The edge it stands on",
             Size => "How big the icons are at rest",
             Magnify => "Icons swell gently under the pointer",
@@ -171,6 +178,7 @@ impl DockRow {
         match self {
             Running => "dock taskbar replace on off",
             Asks => "accessibility screen recording taskbar permissions",
+            Reset => "reset restart relaunch fix stuck broken refresh force quit start over",
             Side => "left right bottom vertical side edge",
             Size => "icons small big tile",
             Magnify => "zoom magnify",
@@ -214,6 +222,12 @@ impl DockRow {
                 // No control on this row: its text may reach as far as the other rows' controls do.
                 paint_text(ctx, &Row { rect, title, detail }, rect.right() - INSET + TEXT_GAP);
                 None
+            }
+            Reset => {
+                let control_left = rect.right() - INSET - pill_width(ctx.canvas, RESET);
+                paint_text(ctx, &Row { rect, title, detail }, control_left);
+                let id = id("reset");
+                pill(ctx, rect.right() - INSET, rect.center().y, id, RESET, live).1.then_some(DockChange::Reset)
             }
             Side => {
                 let current = DockSide::ALL.iter().position(|s| *s == dock.side).unwrap_or(1);
@@ -395,6 +409,21 @@ mod tests {
         assert!(WindowsKeys.detail(&on).contains("Mission Control"));
         assert_ne!(WindowsKeys.detail(&off), WindowsKeys.detail(&on), "and says why it's greyed out");
         assert!(GROUPS.iter().any(|(_, rows)| rows.contains(&WindowsKeys)));
+    }
+
+    #[test]
+    fn the_reset_button_asks_for_a_reset_even_before_the_dock_has_run() {
+        use crate::pages::harness::{PAGE, press, release};
+        let mut harness = Harness::new();
+        let dock = DockView::DEFAULT;
+        assert!(!dock.found && !dock.running);
+        let rect = Rect::from_min_size(PAGE.min, egui::vec2(PAGE.width(), ROW_H));
+        let frame = |harness: &mut Harness, events| harness.frame(events, |ctx| Reset.paint(ctx, rect, &dock, true));
+        frame(&mut harness, Vec::new());
+        let at = harness.rect_of(id("reset")).center();
+        let asked: Vec<Action> =
+            frame(&mut harness, press(at)).into_iter().chain(frame(&mut harness, release(at))).collect();
+        assert_eq!(asked, [Action::Dock(DockChange::Reset)]);
     }
 
     #[test]

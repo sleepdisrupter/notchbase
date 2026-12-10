@@ -88,8 +88,7 @@ struct Seat {
     /// Tucked away below a full-screen app on its screen.
     tucked: bool,
     /// Its own desktop picture for the glass in Mission Control, as for the live dock (see `App::follow_wallpaper`).
-    wallpaper: Option<crate::wallpaper::Source>,
-    wallpaper_built: Arc<std::sync::Mutex<Option<crate::wallpaper::Picture>>>,
+    desktop: crate::wallpaper::Desktop,
 }
 
 /// Windows with a minimize or restore at work, so each runs once at a time: a second ask for the same window (a
@@ -263,9 +262,8 @@ pub struct App {
     system_dock: Arc<std::sync::atomic::AtomicBool>,
     /// The system Dock's icons while it shows, in global top-left points (from the watch thread).
     real_dock: Arc<std::sync::Mutex<Option<[f64; 4]>>>,
-    /// The desktop picture the glass's Mission Control stand-in was last asked for, and the one being built.
-    wallpaper: Option<crate::wallpaper::Source>,
-    wallpaper_built: Arc<std::sync::Mutex<Option<crate::wallpaper::Picture>>>,
+    /// The desktop picture the glass's Mission Control stand-in is built from, kept current as the wallpaper changes.
+    desktop: crate::wallpaper::Desktop,
     away: bool,
     avoider: crate::avoid::Avoider,
     last_avoid: Instant,
@@ -307,6 +305,8 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
         .with_activate_ignoring_other_apps(false);
     let event_loop = builder.build().map_err(|e| e.to_string())?;
     let config = Config::load_or_seed(&dir, seed_from_system_dock);
+    let proxy = event_loop.create_proxy();
+    let system_dock = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut app = App {
         dir: dir.clone(),
         dock: Dock::new(config, dir.clone(), vec2(1440.0, WINDOW_HEIGHT)).live(),
@@ -347,7 +347,8 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
         cover: None,
         window_pictures: HashMap::new(),
         window_textures: HashMap::new(),
-        proxy: event_loop.create_proxy(),
+        desktop: crate::wallpaper::Desktop::new(Arc::clone(&system_dock), &proxy),
+        proxy,
         watches: HashMap::new(),
         file_pictures: None,
         quick_look: None,
@@ -356,10 +357,8 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
         last_apps: Instant::now(),
         last_screen: Instant::now(),
         last_trash: Instant::now() - Duration::from_secs(60),
-        system_dock: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        system_dock,
         real_dock: Arc::new(std::sync::Mutex::new(None)),
-        wallpaper: None,
-        wallpaper_built: Arc::new(std::sync::Mutex::new(None)),
         away: false,
         avoider: crate::avoid::Avoider::new(),
         last_avoid: Instant::now(),
@@ -746,8 +745,7 @@ impl App {
             dock,
             win: Some(win),
             tucked: false,
-            wallpaper: None,
-            wallpaper_built: Arc::new(std::sync::Mutex::new(None)),
+            desktop: crate::wallpaper::Desktop::new(Arc::clone(&self.system_dock), &self.proxy),
         })
     }
 
@@ -772,8 +770,7 @@ impl App {
         std::mem::swap(&mut self.screen, &mut seat.screen);
         std::mem::swap(&mut self.display, &mut seat.display);
         // Each window keeps the picture built for it, and goes on following its own screen's.
-        std::mem::swap(&mut self.wallpaper, &mut seat.wallpaper);
-        std::mem::swap(&mut self.wallpaper_built, &mut seat.wallpaper_built);
+        std::mem::swap(&mut self.desktop, &mut seat.desktop);
         seat.dock.set_pointer(None);
         seat.dock.fake_ready = false;
         if let Some(w) = &seat.win {
@@ -1300,7 +1297,7 @@ impl App {
         }
         self.jobs = waiting;
 
-        let picture = self.wallpaper_built.lock().ok().and_then(|mut built| built.take());
+        let picture = self.desktop.take();
         if let Some(w) = &mut self.win {
             draw_dock(w, &mut self.dock, picture);
             let wants = self.dock.over_separator;
@@ -1315,7 +1312,7 @@ impl App {
             let moving = seat.dock.animating();
             seat.dock.step(dt);
             seat.dock.effects.clear();
-            let picture = seat.wallpaper_built.lock().ok().and_then(|mut built| built.take());
+            let picture = seat.desktop.take();
             if (all || moving || picture.is_some())
                 && let Some(w) = &mut seat.win
             {
@@ -1499,23 +1496,28 @@ impl App {
         }
     }
 
-    /// Keeps the glass's Mission Control stand-in current: built again on a thread of its own whenever the desktop
-    /// picture, its file or the window changes (another Space, display or wallpaper), so it's ready before Mission
-    /// Control opens.
+    /// Keeps the glass's Mission Control stand-in current: a thread of its own looks at the desktop picture behind each
+    /// dock window a few times a second and builds it again when it changes (another Space, display or wallpaper), so
+    /// it's ready before Mission Control opens. This tells each where its window is, which the look follows.
     /// The other screens' docks get theirs too, so every dock keeps its look there.
     fn follow_wallpaper(&mut self) {
-        if self.away {
-            return;
-        }
-        let screen = self.screen_rect();
-        let origin = self.dock_origin() - screen.min.to_vec2();
-        let size = self.dock.window_size();
-        follow_picture(self.display, origin, size, &mut self.wallpaper, &self.wallpaper_built, &self.proxy);
+        let aim = |display: u32, origin: Pos2, size: egui::Vec2| {
+            let window = [f64::from(origin.x), f64::from(origin.y), f64::from(size.x), f64::from(size.y)];
+            Some(crate::wallpaper::Target { display, window })
+        };
+        // Away (the dock tucked under a full-screen app), nothing is looked at.
+        let main = if self.away {
+            None
+        } else {
+            let screen = self.screen_rect();
+            aim(self.display, self.dock_origin() - screen.min.to_vec2(), self.dock.window_size())
+        };
+        self.desktop.follow(main, &self.proxy);
         for seat in &mut self.seats {
             let screen = global_rect(seat.screen, self.primary_top);
             let origin = seat.dock.side().window_on(screen, WINDOW_HEIGHT).min - screen.min.to_vec2();
-            let size = seat.dock.window_size();
-            follow_picture(seat.display, origin, size, &mut seat.wallpaper, &seat.wallpaper_built, &self.proxy);
+            let target = if self.away { None } else { aim(seat.display, origin, seat.dock.window_size()) };
+            seat.desktop.follow(target, &self.proxy);
         }
     }
 
@@ -2274,35 +2276,6 @@ fn log_pop(what: &str, path: &std::path::Path, frame: Option<Rect>) {
     if std::env::var_os("NOTCHBASE_DOCK_LOG_POP").is_some() {
         eprintln!("pop {what} {}: {frame:?}", path.display());
     }
-}
-
-/// Builds the blurred desktop picture again, on a thread of its own, for the dock window at `origin` (from its
-/// screen's top left) when that or the picture changed since `current`; it lands in `built`.
-fn follow_picture(
-    display: u32,
-    origin: Pos2,
-    size: egui::Vec2,
-    current: &mut Option<crate::wallpaper::Source>,
-    built: &Arc<std::sync::Mutex<Option<crate::wallpaper::Picture>>>,
-    proxy: &EventLoopProxy<()>,
-) {
-    let window = [f64::from(origin.x), f64::from(origin.y), f64::from(size.x), f64::from(size.y)];
-    let source = crate::wallpaper::source(display, window);
-    if source == *current {
-        return;
-    }
-    current.clone_from(&source);
-    let Some(source) = source else { return };
-    let built = Arc::clone(built);
-    let proxy = proxy.clone();
-    let _ = std::thread::Builder::new().name("wallpaper".into()).spawn(move || {
-        if let Some(picture) = objc2::rc::autoreleasepool(|_| crate::wallpaper::render(&source))
-            && let Ok(mut slot) = built.lock()
-        {
-            *slot = Some(picture);
-            let _ = proxy.send_event(());
-        }
-    });
 }
 
 /// Draws one frame of `dock` into its window, with a new desktop picture for its Mission Control glass if one came.

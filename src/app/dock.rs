@@ -103,9 +103,17 @@ impl App {
 
     /// Settings › Dock: the switch also turns the setting on or off, so notchbase starts it next time or never does.
     pub(super) fn change_dock(&mut self, change: &DockChange) {
-        if let DockChange::Running(on) = *change {
-            self.dock_intro.pending = false;
-            self.remember_dock(|dock| (dock.enabled, dock.introduced) = (on, true));
+        match *change {
+            DockChange::Running(on) => {
+                self.dock_intro.pending = false;
+                self.remember_dock(|dock| (dock.enabled, dock.introduced) = (on, true));
+            }
+            // A reset leaves the dock running, so it's on, and is started with notchbase next time.
+            DockChange::Reset => {
+                self.dock_intro.pending = false;
+                self.remember_dock(|dock| (dock.enabled, dock.introduced) = (true, true));
+            }
+            _ => {}
         }
         self.panel.dock.apply(change);
     }
