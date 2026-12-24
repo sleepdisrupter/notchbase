@@ -102,4 +102,12 @@ pub enum Action {
     WelcomeSkip,
     WelcomeDone,
     ShowPermissions,
+    SetMenuBar(bool),
+    /// Choose an entry of a hidden menu bar icon's menu, by its id.
+    PressMenuEntry(u64),
+    /// Bring the menu bar icons back for as long as this one's own popup is open.
+    OpenMenuExtra(String),
+    /// Read the menu bar again, for an icon an app has added since.
+    LookAtMenuBar,
+    AllowMenuBar,
 }

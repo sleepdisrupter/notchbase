@@ -58,6 +58,10 @@ pub(super) struct Music {
 }
 
 impl Music {
+    pub(in crate::notch) fn title(&self) -> String {
+        self.now.title.clone()
+    }
+
     fn new(now: NowPlaying) -> Self {
         let cover = Cover::new("now-playing", now.artwork.as_ref());
         let tint = Tint::steady(tint_of(cover.shown()), Instant::now());
@@ -203,6 +207,9 @@ impl Notch {
     }
 
     pub(super) fn music_geometry(&self) -> Geometry {
+        if self.bar.is_some() {
+            return self.idle_geometry();
+        }
         match self.style {
             Style::Notch => {
                 Geometry { w: self.notch.x + 2.0 * NOTCH_WING, h: self.notch.y + NOTCH_DROP, r: 14.0, ear: 6.0 }
@@ -246,7 +253,7 @@ impl Notch {
     }
 
     pub(super) fn music_ui(&self, painter: &Painter, g: Geometry, body: Rect) {
-        let alpha = self.music_alpha(g);
+        let alpha = if self.bar.is_some() { 0.0 } else { self.music_alpha(g) };
         let Some(music) = self.music.as_ref().or(self.music_leaving.as_ref()).filter(|_| alpha > SHOWN) else {
             return;
         };

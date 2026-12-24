@@ -30,7 +30,7 @@ windows-sys = "0.61"
 
 [package]
 name = "notchbase"
-version = "0.37.5"
+version = "0.38.0"
 edition.workspace = true
 description = "A fluid notch for macOS and Windows that actually does things"
 license.workspace = true
@@ -132,6 +132,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSProgress",
     "NSString",
     "NSURL",
+    "NSUserDefaults",
     "NSValue",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
@@ -143,9 +144,11 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "libc",
     "NSAppearance",
     "NSApplication",
+    "NSButton",
     "NSColor",
     "NSColorSampler",
     "NSColorSpace",
+    "NSControl",
     "NSDragging",
     "NSDraggingItem",
     "NSDraggingSession",
@@ -164,6 +167,9 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSSavePanel",
     "NSScreen",
     "NSSharingService",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
     "NSView",
     "NSVisualEffectView",
     "NSWindow",

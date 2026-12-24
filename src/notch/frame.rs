@@ -2,24 +2,21 @@
 
 use egui::{Color32, Id, Mesh, Painter, Pos2, Sense, Shadow, Shape};
 
-use crate::bridge::PanelData;
+use crate::bridge::{Page, PanelData};
 use crate::ui::element::Env;
 use crate::ui::spring::smoothstep;
-use crate::ui::{erase, shape};
+use crate::ui::{clearing, erase, shape};
 
 use super::geometry::Silhouette;
 use super::moves::transition::Motion;
 use super::{Mode, Notch};
 
 const SHADOW_OPACITY: f32 = 0.45;
-const GLASS_BOTTOM: f32 = 0.08;
-const FADE_FROM: f32 = 0.32;
-const GLASS_ROWS: f32 = 24.0;
-const GLASS_CELL: f32 = 6.0;
 const GLASS_OVERHANG: f32 = 24.0;
 const HOUSING_BLACK: f32 = 6.0;
 const HOUSING_FADE: f32 = 40.0;
 const PEEK_COVER: f32 = 0.4;
+const GONE: f32 = 0.5;
 const VISIBLE_GLASS: f32 = 0.01;
 const OUTLINE_PPP: f32 = 2.0;
 
@@ -56,27 +53,22 @@ impl Notch {
     }
 
     fn blackness(&self, rect: egui::Rect) -> impl Fn(f32) -> f32 {
-        let (from, clear) = (self.glass_from(rect), (1.0 - GLASS_BOTTOM) * self.open_glass());
+        let (from, clear) = (self.glass_from(rect), clearing::CLEAR * self.open_glass());
         move |y| 1.0 - clear * smoothstep(from, rect.bottom(), y)
     }
 
     fn glass_from(&self, rect: egui::Rect) -> f32 {
-        let cover = self.header_height().min(rect.height() * PEEK_COVER);
-        rect.top() + (rect.height() * FADE_FROM).max(cover)
+        let cover = self.header_height(self.pager.page).min(rect.height() * PEEK_COVER);
+        rect.top() + (rect.height() * clearing::FROM).max(cover)
     }
 
     fn glass_fade(&self, rect: egui::Rect) -> Option<Mesh> {
         let from = self.glass_from(rect);
-        let clear = (1.0 - GLASS_BOTTOM) * self.open_glass();
-        if rect.bottom() - from <= 1.0 || clear <= 0.0 {
+        let clear = clearing::CLEAR * self.open_glass();
+        if clear <= 0.0 {
             return None;
         }
-        let area = egui::Rect::from_min_max(
-            egui::pos2(rect.left() - GLASS_OVERHANG, from),
-            egui::pos2(rect.right() + GLASS_OVERHANG, rect.bottom() + GLASS_OVERHANG),
-        );
-        let cell = egui::vec2(GLASS_CELL, ((rect.bottom() - from) / GLASS_ROWS).max(GLASS_CELL * 0.5));
-        Some(erase::grid(area, cell, |at| clear * smoothstep(from, rect.bottom(), at.y) * self.clear_of_housing(at)))
+        clearing::mesh(rect, from, GLASS_OVERHANG, |at| clear * self.clear_of_housing(at))
     }
 
     pub(super) fn clear_of_housing(&self, at: Pos2) -> f32 {
@@ -90,10 +82,16 @@ impl Notch {
     }
 
     pub fn backdrop(&self) -> Vec<Vec<egui::Pos2>> {
+        if self.presence.value < GONE {
+            return Vec::new();
+        }
         let silhouette = self.silhouette();
         let mut outlines = self.sides_backdrop(&silhouette, OUTLINE_PPP);
         if self.glass() > VISIBLE_GLASS {
             outlines.extend(self.body_outline(&silhouette, OUTLINE_PPP).map(|(outline, _)| outline));
+            if self.mode == Mode::Expanded && self.pager.page == Page::MenuBar {
+                outlines.extend(self.pages.menu_bar.side_outlines());
+            }
         }
         outlines
     }
@@ -149,7 +147,7 @@ mod tests {
     use egui::epaint::Primitive;
     use egui::vec2;
 
-    use crate::bridge::{Page, ToolSlot};
+    use crate::bridge::ToolSlot;
     use crate::notch::activity::ActivityKind;
     use crate::notch::preview::{Preview, sample_copied};
     use crate::notch::tests::fixtures::{Rig, shortcuts};

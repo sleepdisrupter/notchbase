@@ -7,6 +7,7 @@ mod app;
 mod connect;
 mod dock;
 mod live;
+mod menu_bar;
 mod page;
 mod tools;
 mod welcome;
@@ -18,6 +19,7 @@ pub use app::*;
 pub use connect::*;
 pub use dock::*;
 pub use live::*;
+pub use menu_bar::*;
 pub use page::*;
 pub use tools::*;
 pub use welcome::*;
@@ -72,6 +74,8 @@ pub struct PanelData<'a> {
     /// `music.in_notch`: the song shows on the closed notch.
     pub music_in_notch: bool,
     pub lock_screen: bool,
+    /// The other menu bar icons and their menus, in menu bar mode.
+    pub menu_bar: &'a MenuBarView,
     pub app: AppView,
     pub dock: &'a DockView,
 }

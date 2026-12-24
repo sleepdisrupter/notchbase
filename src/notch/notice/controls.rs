@@ -68,7 +68,12 @@ impl Notch {
         if notice.controls.x <= 0.0 || self.style != Style::Island || !self.tucks_controls_inline(notice) {
             return 0.0;
         }
-        notice.controls.x + INLINE_GAP + inline_inset(notice) - LANE_INSET
+        notice.controls.x + INLINE_GAP + self.inline_inset(notice) - LANE_INSET
+    }
+
+    /// As far from the end as from the top and bottom.
+    fn inline_inset(&self, notice: &ToolNotice) -> f32 {
+        (self.line_h(notice) - notice.controls.y) * 0.5
     }
 
     pub(super) fn controls_drop(&self, notice: &ToolNotice) -> f32 {
@@ -98,7 +103,7 @@ impl Notch {
             return Rect::from_min_size(pos2(right - size.x, center_y - size.y * 0.5), size);
         }
         if self.tucks_controls_inline(notice) {
-            let right = body.right() - inline_inset(notice);
+            let right = body.right() - self.inline_inset(notice);
             return Rect::from_min_size(pos2(right - size.x, body.center().y - size.y * 0.5), size);
         }
         let bottom = body.top() + self.notice_geometry(notice).h - UNDER_PAD;
@@ -157,8 +162,4 @@ fn one_button(node: &Node, style: Style) -> bool {
         (Node::Adaptive { island, .. }, Style::Island) => one_button(island, style),
         _ => false,
     }
-}
-
-fn inline_inset(notice: &ToolNotice) -> f32 {
-    (ISLAND_H - notice.controls.y) * 0.5
 }

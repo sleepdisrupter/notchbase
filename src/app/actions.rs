@@ -110,6 +110,11 @@ impl App {
             Action::WelcomeSkip => self.welcome_skip(),
             Action::WelcomeDone => self.welcome_done(),
             Action::ShowPermissions => self.show_permissions(None),
+            Action::SetMenuBar(on) => self.set_menu_bar(on),
+            Action::PressMenuEntry(id) => self.press_menu_entry(id),
+            Action::OpenMenuExtra(key) => self.open_menu_extra(key),
+            Action::LookAtMenuBar => self.look_at_menu_bar(),
+            Action::AllowMenuBar => self.allow_menu_bar(),
         }
     }
 }

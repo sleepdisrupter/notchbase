@@ -26,6 +26,8 @@ pub(super) enum NotchRow {
     LockScreen,
     #[cfg_attr(not(any(target_os = "macos", test)), expect(dead_code))]
     Haptics,
+    #[cfg_attr(not(any(target_os = "macos", test)), expect(dead_code))]
+    MenuBar,
     Layouts,
 }
 
@@ -37,7 +39,8 @@ pub(super) const POPUPS: &[NotchRow] = if brightness::SUPPORTED {
     &[Volume, Bluetooth, DeviceBattery, Throttle]
 };
 #[cfg(target_os = "macos")]
-pub(super) const NOTCH: &[NotchRow] = &[Displays, Edge, OpenOnHover, Keys, MusicInNotch, Menus, LockScreen, Haptics];
+pub(super) const NOTCH: &[NotchRow] =
+    &[MenuBar, Displays, Edge, OpenOnHover, Keys, MusicInNotch, Menus, LockScreen, Haptics];
 #[cfg(not(target_os = "macos"))]
 pub(super) const NOTCH: &[NotchRow] = &[Displays, Edge, OpenOnHover, Keys, MusicInNotch];
 pub(super) const WINDOWS: &[NotchRow] = &[Layouts];
@@ -65,6 +68,7 @@ impl NotchRow {
             Menus => "Make room for menus",
             LockScreen => "Show on the lock screen",
             Haptics => "Haptics",
+            MenuBar => "Menu bar mode",
             Layouts => "Window layouts",
         }
     }
@@ -86,6 +90,7 @@ impl NotchRow {
             Menus => "Slides right when an app's menus reach it",
             LockScreen => "Stays visible, untouchable, while the Mac is locked",
             Haptics => "A light tap on the trackpad as things open",
+            MenuBar => "Your menu bar icons tuck into notchbase",
             Layouts => "Drag a window to the notch to lay it out",
         }
     }
@@ -105,6 +110,7 @@ impl NotchRow {
             Menus => "menu bar apps",
             LockScreen => "locked login",
             Haptics => "trackpad vibration feedback",
+            MenuBar => "menubar icons hide tray status items bartender ice collapse",
             Layouts => "snap tile halves thirds windows",
         }
     }
@@ -124,6 +130,7 @@ impl NotchRow {
             Menus => "menus",
             LockScreen => "lock",
             Haptics => "haptics",
+            MenuBar => "menu-bar",
             Layouts => "snap",
         }
     }
@@ -143,6 +150,7 @@ impl NotchRow {
             Menus => data.dodge_menus,
             LockScreen => data.lock_screen,
             Haptics => data.haptics,
+            MenuBar => data.menu_bar.on,
             Layouts => data.snap_windows,
         }
     }
@@ -168,6 +176,7 @@ impl NotchRow {
             Menus => Action::SetDodgeMenus(on),
             LockScreen => Action::SetLockScreen(on),
             Haptics => Action::SetHaptics(on),
+            MenuBar => Action::SetMenuBar(on),
             Layouts => Action::SetSnapWindows(on),
         }
     }
@@ -196,7 +205,7 @@ impl NotchRow {
 mod tests {
     use super::*;
 
-    const ALL: [NotchRow; 14] = [
+    const ALL: [NotchRow; 15] = [
         Volume,
         Brightness,
         Bluetooth,
@@ -210,6 +219,7 @@ mod tests {
         Menus,
         LockScreen,
         Haptics,
+        MenuBar,
         Layouts,
     ];
 

@@ -61,6 +61,15 @@ Each notch window gets a `Backdrop`: an `NSVisualEffectView` (blending behind th
 
 A screen with a measured notch gets the **Notch** style; every other screen gets the **Island** style (see [Notch](Notch.md#two-styles)). By default notchbase goes to the screen with a hardware notch, or to the primary screen if none has one.
 
+## Menu bar mode (`system/menu_extras`)
+
+- **Hiding.** macOS has no call to hide another app's icon. notchbase adds its own `NSStatusItem` as its seat and invisible blank ones to the left of it, which push the other icons out of the menu bar. Their places are set through the `NSStatusItem Preferred Position` defaults. The icons come back when the blanks go, and also if notchbase quits or crashes. The clock and Control Center can't be moved, so they stay.
+- **The overflow arrow.** Since macOS 27 the menu bar shows an arrow where icons were dropped, and drops more until the arrow and any live activity fit. It leaves those two out when the first item dropped is as wide as the one placed before it and little room is left. So each display gets a pair of blanks that just fit between notchbase and the menus shown there (`rooms.rs`), and they change width with the app. An item wider than half the display is passed over, which keeps the pair of a wide display out of the way on a narrow one. Beside a camera notch the item that's dropped has to be nearly half the display wide, so a notched display gets one of those after the one that fits. `blanks.rs` has the rules and tests.
+- **Reading.** A worker thread finds the icons through Accessibility (`AXExtrasMenuBar`) and reads each one's `AXMenu`. Those menus stay readable and pressable while the icon is hidden, but a new icon is only found while it shows.
+- **macOS's own icons.** Wi-Fi, Battery and the like open popups that can't be read, and only while their icon shows. They get a menu of notchbase's own instead (`own.rs`): the Wi-Fi switch or how the battery is, and a way to their System Settings pane.
+- **Opening the real thing.** For another app's icon with a popup instead of a menu, and on a right click, the blanks go, the icon is pressed, and they return once its window closes.
+- **New icons.** The icons have to come back for a moment to be read. That happens when an app starts that may have one: not a background process, one of macOS's own or an app known to have none, and never while the menu is open.
+
 ## Rendering
 
 GL windows swap with vsync, which paces animation; no extra pacing is needed. The GL config asks for transparency explicitly. **Fonts** are SF Pro (the variable `SFNS.ttf` at weights 400 and 590), SF Mono (`SFNSMono.ttf` at 560), with Helvetica and Menlo as fallbacks, all loaded from `/System/Library/Fonts`. See [Rendering and Motion](Rendering-and-Motion.md).
@@ -158,6 +167,7 @@ macOS ties privacy grants to the app's code signature, and an ad hoc signature c
 | The notch on the lock screen | private SkyLight spaces, loaded with `dlopen` | [Notch](Notch.md#the-lock-screen) |
 | Focus | the Focus database in `~/Library/DoNotDisturb/DB` | [System tools](System-Tools.md#focus) |
 | Making room for menus | Accessibility: `AXMenuBar` of the frontmost app | [Notch](Notch.md#making-room-for-menus-notchmovesdodgers) |
+| Menu bar mode | `NSStatusItem`; Accessibility: `AXExtrasMenuBar`, `AXMenu` | [Notch](Notch.md#menu-bar-mode) |
 | Haptics | `NSHapticFeedbackManager` | [Notch](Notch.md#motion) |
 | GPU usage, disk | IOKit `IOAccelerator` statistics, `CFURL` volume capacity keys | [Stats](Stats.md) |
 | Claude credentials | Keychain via `/usr/bin/security` | [Stats](Stats.md) |

@@ -17,7 +17,6 @@ use crate::pages::PageCtx;
 use crate::pages::tools::Frame;
 use crate::ui::canvas::Canvas;
 use crate::ui::element::{Env, Measure};
-use crate::ui::metrics::PAD;
 use crate::ui::spring::{lerp, smoothstep};
 
 use super::geometry::CANVAS;
@@ -82,21 +81,25 @@ impl Stage {
 
 impl Notch {
     pub(super) fn content_rect(&self, page: Page) -> Rect {
-        let panel = self.body_rect(self.expanded_geometry());
-        let size = vec2(self.content_width(), self.pager.height(page));
-        Rect::from_min_size(pos2(panel.left() + PAD, self.header().body_top), size)
+        let panel = self.body_rect(self.page_geometry(page));
+        let size = vec2(self.content_width(page), self.pager.height(page));
+        Rect::from_min_size(panel.min + vec2(self.page_pad(page), self.header_height(page)), size)
     }
 
-    fn max_page_height(&self) -> f32 {
-        CANVAS.y - self.header().body_top - PAD - SHADOW_ROOM - self.download_room()
+    fn max_page_height(&self, page: Page) -> f32 {
+        let top = self.body_rect(self.page_geometry(page)).top() + self.header_height(page);
+        CANVAS.y - top - self.page_pad(page) - SHADOW_ROOM - self.download_room()
     }
 
     pub(super) fn measure_pages(&mut self, painter: &Painter, data: &PanelData, env: &Env, dt: f32) {
         let canvas = Canvas::new(painter);
         let measure = Measure { canvas: &canvas, env, slot: crate::bridge::ToolSlot(0) };
-        let natural = self.pages.measure(data, self.content_width(), &measure);
-        let limit = self.max_page_height();
-        let shown: Heights = natural.iter().map(|(page, height)| (*page, height.min(limit))).collect();
+        self.pages.menu_bar.lead_to(if self.bar.is_some() { &self.tabs } else { &[] });
+        self.pages.menu_bar.leave_room_for(self.going_on().len());
+        // Only the menu bar's menu is another width, and its height doesn't depend on it.
+        let natural = self.pages.measure(data, self.content_width(Page::Settings), &measure);
+        let shown: Heights =
+            natural.iter().map(|(page, height)| (*page, height.min(self.max_page_height(*page)))).collect();
         self.pages.natural = natural;
         let before = self.pager.height(self.pager.page);
         if self.pager.remeasure(shown) && self.mode == Mode::Expanded {
@@ -141,8 +144,13 @@ impl Notch {
 
         let stage = self.stage(painter, shape);
         let reading = self.reads_news();
-        let header = self.header_ui(ui, painter, interactive, Badges::of(data));
-        stage.present(header, alpha, alpha, 0.0, None);
+        if self.bar.is_some() {
+            let (header, shown) = self.page_title_ui(ui, painter, interactive, Badges::of(data));
+            stage.present(header, alpha, alpha * shown, 0.0, None);
+        } else {
+            let header = self.header_ui(ui, painter, interactive, Badges::of(data));
+            stage.present(header, alpha, alpha, 0.0, None);
+        }
         let finding = self.pager.page == Page::Find && self.mode == Mode::Expanded;
         self.pages.find.present(finding, &mut actions);
 
@@ -161,7 +169,18 @@ impl Notch {
             };
             stage.present(canvas, layer.reveal, layer.opacity, layer.slide, window);
         }
+        if self.pager.page == Page::MenuBar && interactive {
+            actions.extend(self.pages.menu_bar.side_menus(ui, painter, data.menu_bar, dt));
+        } else {
+            self.pages.menu_bar.rest();
+        }
         self.textures = textures;
+        if let Some(layer) = layers.iter().flatten().find(|layer| self.is_bar_menu(layer.page)) {
+            let (canvas, pressed) = self.now_ui(ui, painter, data.tools, env, layer.active);
+            let room = self.overflow(layer.page).map(|overflow| overflow.clip()).or(self.cramped(layer.page, shape));
+            stage.present(canvas, layer.reveal, layer.opacity, layer.slide, room);
+            actions.extend(pressed);
+        }
         let reveal = layers[1].map_or(0.0, |layer| layer.reveal);
         let (downloads, cancelled) = self.downloading_ui(ui, painter, shape, interactive && reveal > 0.5);
         stage.present(downloads, reveal, reveal, 0.0, None);
@@ -172,7 +191,7 @@ impl Notch {
         actions.extend(self.walked_away_from_news(reading));
         self.leave_changes_when_done();
         self.leave_welcome_when_done();
-        if interactive {
+        if interactive && self.bar.is_none() {
             self.swipe_tabs(ui, shape);
         }
 
@@ -183,7 +202,7 @@ impl Notch {
     }
 
     fn cramped(&self, page: Page, shape: Rect) -> Option<Rect> {
-        let floor = shape.bottom() - PAD - self.download_room();
+        let floor = shape.bottom() - self.page_pad(page) - self.download_room();
         let room = Rect::from_min_max(shape.min - vec2(1.0, 1.0), pos2(shape.right() + 1.0, floor));
         (self.content_rect(page).bottom() > floor + CRAMPED_SLACK).then_some(room)
     }
@@ -193,16 +212,20 @@ impl Notch {
         self.mode == Mode::Expanded && self.pager.page == Page::Find && (find.armed() || find.visiting())
     }
 
-    fn content_width(&self) -> f32 {
-        self.panel_width() - 2.0 * PAD
+    fn content_width(&self, page: Page) -> f32 {
+        self.page_width(page) - 2.0 * self.page_pad(page)
     }
 
     fn stage(&self, painter: &Painter, shape: Rect) -> Stage {
         let panel = self.body_rect(self.expanded_geometry());
+        // In the menu bar the panel changes width from page to page, which only uncovers a page. What it's scaled for
+        // is the opening, over by the time it's as wide as the menu.
+        let full = if self.bar.is_some() { self.page_width(Page::MenuBar) } else { panel.width() };
         Stage {
             clip: painter.with_clip_rect(shape.expand(1.0)),
-            anchor: pos2(panel.center().x, panel.top()),
-            fit: (shape.width() / panel.width()).min(1.0),
+            // The menu bar panel grows from its right end, so its content does too.
+            anchor: if self.bar.is_some() { panel.right_top() } else { pos2(panel.center().x, panel.top()) },
+            fit: (shape.width() / full).min(1.0),
             lean: self.lean.value + self.jolt.value + self.flee.value + self.dodge.value + self.morph.shift.value,
         }
     }
@@ -324,6 +347,7 @@ mod tests {
     use crate::notch::tests::fixtures::{AWAY, Rig, island, key, ms, shortcuts};
     use crate::platform::Style;
     use crate::shelf::Notice;
+    use crate::ui::metrics::PAD;
 
     fn frames(rig: &Rig, n: &mut Notch, count: usize) {
         let keys = shortcuts(None);
@@ -458,7 +482,7 @@ mod tests {
         n.open_page(Page::Settings);
         frames(&rig, &mut n, 1);
         n.pages.natural.insert(Page::Settings, 2000.0);
-        let limit = n.max_page_height();
+        let limit = n.max_page_height(n.pager.page);
         n.pager.remeasure(Heights::from([(Page::Settings, limit)]));
         assert!(n.content_rect(Page::Settings).bottom() <= CANVAS.y - PAD);
         assert_eq!(n.pages.natural(Page::Settings, limit), 2000.0);
@@ -547,7 +571,7 @@ mod tests {
         frames(&rig, &mut n, 3);
         let window = n.content_rect(Page::Agents);
         let top = n.overflow(Page::Agents).expect("eleven rows are taller than the panel");
-        assert_eq!(window.height(), n.max_page_height());
+        assert_eq!(window.height(), n.max_page_height(n.pager.page));
         assert!(top.natural > window.height() + SCROLL_STEP, "{} in {}", top.natural, window.height());
         assert_eq!((top.window, top.offset), (window, 0.0));
         assert_eq!((top.top_fade(), top.bottom_fade()), (0.0, 1.0), "only the bottom fades before scrolling");

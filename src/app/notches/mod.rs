@@ -277,7 +277,7 @@ impl App {
     }
 
     fn arrange_notches_after(&mut self, event_loop: &ActiveEventLoop, spent: &[NotchWindow]) -> bool {
-        let wanted = platform::placements(event_loop, self.config.config().displays.all);
+        let wanted = platform::placements(event_loop, self.config.config().displays.all, self.menu_bar.seat());
         let shortcuts = self.shortcut_views();
         let app = self.app_view();
         let data = self.panel.data(&shortcuts, &self.tabs, &self.tools, &self.locations, self.config.config(), app);

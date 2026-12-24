@@ -17,12 +17,17 @@ use super::ActivityKind;
 
 const NOTCH_WING: f32 = 76.0;
 const NOTCH_DROP: f32 = 24.0;
-const ISLAND_W: f32 = 264.0;
+/// Before it's measured.
+const ISLAND_W: f32 = 210.0;
+const LONGEST_NAME: f32 = 150.0;
+/// Between the name and how it's doing.
+const APART: f32 = 18.0;
 const ISLAND_H: f32 = 37.0;
 const INSET: f32 = 14.0;
 const GLYPH: f32 = 17.0;
 const GAP: f32 = 9.0;
 const RING: f32 = 6.5;
+const BESIDE_RING: f32 = 6.0;
 const RING_W: f32 = 2.0;
 const LOW: u8 = 20;
 const CRITICAL: u8 = 10;
@@ -64,6 +69,8 @@ impl Notch {
             && notice.device.id == device.id
         {
             notice.device.battery = device.battery;
+            // The battery and the word it replaces aren't as wide.
+            self.activity.message_size = None;
         }
     }
 
@@ -72,7 +79,11 @@ impl Notch {
             Style::Notch => {
                 Geometry { w: self.notch.x + 2.0 * NOTCH_WING, h: self.notch.y + NOTCH_DROP, r: 14.0, ear: 6.0 }
             }
-            Style::Island => Geometry { w: ISLAND_W, h: ISLAND_H, r: ISLAND_H * 0.5, ear: 0.0 },
+            Style::Island => {
+                let h = self.bar_height().unwrap_or(ISLAND_H);
+                let w = self.activity.message_size.map_or(ISLAND_W, |size| size.x);
+                Geometry { w, h, r: h * 0.5, ear: 0.0 }
+            }
         }
     }
 
@@ -101,6 +112,19 @@ impl Notch {
             }
         }
     }
+}
+
+/// How big the capsule has to be on an island.
+pub(super) fn size(canvas: &Canvas, notice: &DeviceNotice) -> egui::Vec2 {
+    let name = canvas.text_width(&notice.device.name, font::callout()).min(LONGEST_NAME);
+    let status = match (Status::of(notice), notice.device.battery) {
+        (Status::Battery, Some(level)) => {
+            canvas.text_width(format!("{level}%"), font::figures(12.0)) + BESIDE_RING + 2.0 * RING
+        }
+        (Status::Disconnected, _) => canvas.text_width(DISCONNECTED, font::callout()),
+        _ => canvas.text_width(CONNECTED, font::callout()),
+    };
+    egui::vec2((2.0 * INSET + GLYPH + GAP + name + APART + status).ceil(), ISLAND_H)
 }
 
 /// What the trailing slot says. When the battery turns up late, the word it replaces fades out as the ring in.
@@ -167,7 +191,7 @@ fn paint_battery(canvas: &mut Canvas, trailing: Pos2, level: u8) -> Rect {
         .collect();
     canvas.add(Shape::line(arc, Stroke::new(RING_W, battery_color(level))));
     let percent = format!("{level}%");
-    let text_at = pos2(center.x - RING - 6.0, center.y);
+    let text_at = pos2(center.x - RING - BESIDE_RING, center.y);
     let text = canvas.text(text_at, Align2::RIGHT_CENTER, percent, font::figures(12.0), secondary_label());
     text.union(Rect::from_center_size(center, egui::Vec2::splat(RING * 2.0)))
 }

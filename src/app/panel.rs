@@ -4,7 +4,9 @@ use std::time::Instant;
 
 use crate::assistant::Provider;
 use crate::audio::Mixer;
-use crate::bridge::{AgentSwitch, AgentsView, AppView, FindView, Locations, Page, PanelData, Tab, WelcomeView};
+use crate::bridge::{
+    AgentSwitch, AgentsView, AppView, FindView, Locations, MenuBarView, Page, PanelData, Tab, WelcomeView,
+};
 use crate::config::{self, Config};
 use crate::media::NowPlaying;
 use crate::poll::Wake;
@@ -28,6 +30,7 @@ pub(super) struct Panel {
     pub(super) find: FindView,
     pub(super) welcome: WelcomeView,
     pub(super) dock: crate::system::dock::DockLink,
+    pub(super) menu_bar: MenuBarView,
     notice: Option<(Notice, Instant)>,
     last_refresh: Option<Instant>,
 }
@@ -45,6 +48,7 @@ impl Panel {
             find: FindView::default(),
             welcome: WelcomeView::default(),
             dock: crate::system::dock::DockLink::default(),
+            menu_bar: MenuBarView::default(),
             notice: None,
             last_refresh: None,
         }
@@ -94,6 +98,7 @@ impl Panel {
             open_on_hover: config.notch.open_on_hover,
             music_in_notch: config.music.in_notch,
             lock_screen: config.notch.lock_screen,
+            menu_bar: &self.menu_bar,
             app,
             dock: self.dock.view(),
         }
@@ -147,6 +152,7 @@ impl Panel {
                 self.shelf.prune_missing();
             }
             Page::Agents
+            | Page::MenuBar
             | Page::Settings
             | Page::Notifications
             | Page::Find
@@ -162,6 +168,7 @@ impl Panel {
             Page::Stats => sampled,
             Page::Shelf => sampled || self.shelf.busy().is_some(),
             Page::Agents
+            | Page::MenuBar
             | Page::Settings
             | Page::Notifications
             | Page::Find

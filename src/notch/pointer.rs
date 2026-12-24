@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Pos2, Rect};
 
+use crate::bridge::Page;
 use crate::config;
 
 use super::moves::surge::SURGE;
@@ -38,13 +39,18 @@ impl Notch {
                 self.open_after_dwell(now, cursor, hovering)
             }
             Mode::Expanded => {
-                let near = inside(self.expanded_zone());
+                let near = inside(self.expanded_zone()) || cursor.is_some_and(|c| self.on_side_menu(c));
                 let returning = self.returning_after_switch(cursor, near).is_some_and(inside);
                 let held = self.pinned || self.pages.holds_open(self.pager.page) || near || returning;
                 self.close_after_leaving(now, held)
             }
             Mode::Drop | Mode::Ask => false,
         }
+    }
+
+    /// The menus the Menu Bar page opens are beside the panel, but part of it.
+    pub(super) fn on_side_menu(&self, cursor: Pos2) -> bool {
+        self.mode == Mode::Expanded && self.pager.page == Page::MenuBar && self.pages.menu_bar.holds(cursor)
     }
 
     fn returning_after_switch(&mut self, cursor: Option<Pos2>, near: bool) -> Option<Rect> {
@@ -61,7 +67,8 @@ impl Notch {
     }
 
     fn peek_when_hovered(&mut self, now: Instant, cursor: Option<Pos2>, hovering: bool) -> bool {
-        let wanted = hovering && self.attract.value > DRAWN_OUT && config::current().notch.open_on_hover;
+        let by_hover = self.bar.is_none() && config::current().notch.open_on_hover;
+        let wanted = hovering && self.attract.value > DRAWN_OUT && by_hover;
         if !self.hover_armed {
             self.hover_armed = !hovering;
             self.peek_until = None;
@@ -87,7 +94,7 @@ impl Notch {
     }
 
     pub(super) fn opens_by_click(&self) -> bool {
-        self.mode == Mode::Idle && !config::current().notch.open_on_hover
+        self.mode == Mode::Idle && (self.bar.is_some() || !config::current().notch.open_on_hover)
     }
 
     pub(super) fn awaits_click(&self, cursor: Pos2) -> bool {

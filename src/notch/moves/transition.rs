@@ -106,6 +106,11 @@ impl Notch {
         }
     }
 
+    pub(in crate::notch) fn follow_mission_control(&mut self) {
+        let there = self.bar.is_none() || !self.in_mission_control;
+        fade(&mut self.presence, there, LAYER_IN, LAYER_OUT);
+    }
+
     pub(in crate::notch) fn follow_dance(&mut self) {
         let dancing = self.dances();
         fade(&mut self.dance, dancing, LAYER_IN, LAYER_OUT);
@@ -143,6 +148,7 @@ impl Notch {
             .chain([&self.activity.pop, &self.activity.swap])
             .chain([
                 &self.attract,
+                &self.presence,
                 &self.lean,
                 &self.hug,
                 &self.dock,
@@ -176,6 +182,7 @@ impl Notch {
             ])
             .chain([
                 &mut self.attract,
+                &mut self.presence,
                 &mut self.lean,
                 &mut self.hug,
                 &mut self.dock,
@@ -228,6 +235,22 @@ impl Notch {
         self.retarget(Motion::Resize);
         self.snap();
         true
+    }
+
+    /// Sits in a menu bar `height` tall, or with `None` goes back to the top's middle.
+    pub fn sit_in_bar(&mut self, height: Option<f32>) {
+        if self.bar == height || self.preview.is_some() {
+            return;
+        }
+        self.bar = height;
+        self.ask_layout = None;
+        let out = if height.is_some() { 1.0 } else { resting_attract(self.style) };
+        self.attract.animate_to(out, ATTRACT);
+        self.lean.animate_to(0.0, LEAN);
+        self.hug.animate_to(0.0, ATTRACT);
+        self.arrange();
+        self.retarget(Motion::Resize);
+        self.snap();
     }
 
     pub(in crate::notch) fn snap(&mut self) {

@@ -15,6 +15,7 @@ mod frame;
 mod handler;
 mod hotkeys;
 mod instance;
+mod menu_bar;
 mod notches;
 mod notifications;
 mod now_playing;
@@ -151,6 +152,7 @@ struct App {
     updates: Updates,
     setup: Setup,
     snap: snap::SnapState,
+    menu_bar: menu_bar::MenuBar,
     videos: videos::Grabbing,
     annotating: annotate::Annotating,
     ringer: platform::Ringer,
@@ -235,6 +237,7 @@ impl App {
             updates,
             setup: Setup::read(),
             snap: snap::SnapState::default(),
+            menu_bar: menu_bar::MenuBar::default(),
             videos: videos::Grabbing::new(wake.clone()),
             annotating: annotate::Annotating::new(wake),
             ringer: platform::Ringer::default(),

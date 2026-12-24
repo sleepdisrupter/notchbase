@@ -7,6 +7,7 @@ use crate::pages::PageCtx;
 use crate::pages::agents::AgentsPage;
 use crate::pages::find::FindPage;
 use crate::pages::media::MediaPage;
+use crate::pages::menu_bar::MenuBarPage;
 use crate::pages::mixer::MixerPage;
 use crate::pages::notifications::NotificationsPage;
 use crate::pages::settings::SettingsPage;
@@ -47,6 +48,7 @@ pub(in crate::notch) struct Pages {
     media: MediaPage,
     stats: StatsPage,
     agents: AgentsPage,
+    pub(in crate::notch) menu_bar: MenuBarPage,
     settings: SettingsPage,
     notifications: NotificationsPage,
     pub(in crate::notch) find: FindPage,
@@ -81,6 +83,7 @@ impl Pages {
             (Page::Sound, self.mixer.height(data.mixer, width)),
             (Page::Stats, self.stats.height(data.stats, data.assistant)),
             (Page::Agents, self.agents.height(data.agents)),
+            (Page::MenuBar, self.menu_bar.height(data.menu_bar)),
             (Page::Settings, self.settings.height(data, width, measure.canvas)),
             (Page::Notifications, self.notifications.height(data)),
             (Page::Find, self.find.height(data)),
@@ -156,6 +159,7 @@ impl Pages {
             Page::Media => self.media.is_animating(),
             Page::Stats => self.stats.is_animating(),
             Page::Agents => self.agents.is_animating(),
+            Page::MenuBar => self.menu_bar.is_animating(),
             Page::Find => self.find.is_animating(),
             Page::WhatsNew => self.whats_new.is_animating(),
             Page::Welcome => self.welcome.is_animating(),
@@ -236,7 +240,22 @@ impl Pages {
         if self.settings.take_notifications() {
             return Some(Page::Notifications);
         }
+        if let Some(page) = self.menu_bar.take_chosen() {
+            if page == Page::Find {
+                self.find.arm();
+            }
+            return Some(page);
+        }
         self.notifications.take_back().then_some(Page::Settings)
+    }
+
+    /// Whether the page begins with a heading of its own, so its name isn't wanted above it.
+    pub(super) fn has_own_heading(&self, page: Page) -> bool {
+        match page {
+            Page::Settings => !matches!(self.settings.view_key().as_str(), "Home" | "Search"),
+            Page::Notifications | Page::WhatsNew | Page::Welcome => true,
+            _ => false,
+        }
     }
 
     pub(super) fn take_changes_done(&mut self) -> bool {
@@ -257,6 +276,7 @@ impl Pages {
         self.tool_pages.rest(&mut actions);
         self.settings.rest(&mut actions);
         self.shelf.rest();
+        self.menu_bar.rest();
         self.find.rest(&mut actions);
         self.whats_new.rest();
         self.welcome.rest();
@@ -290,6 +310,7 @@ impl Pages {
             Page::Media => self.media.ui(ctx, data.now_playing, data.mixer),
             Page::Stats => self.stats.ui(ctx, data.stats, data.assistant),
             Page::Agents => self.agents.ui(ctx, data.agents, data.assistants),
+            Page::MenuBar => self.menu_bar.ui(ctx, data.menu_bar),
             Page::Settings => self.settings.ui(ctx, data),
             Page::Notifications => self.notifications.ui(ctx, data),
             Page::Find => self.find.ui(ctx, data),

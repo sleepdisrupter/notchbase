@@ -92,7 +92,10 @@ fn divider_is_inset_on_row_bottom() {
 #[test]
 fn lines_default_to_secondary_end_cut() {
     let lines = Lines::new("Title", "Detail");
-    assert_eq!(lines, Lines { title: "Title", detail: "Detail", tone: secondary_label(), cut: Cut::End, lit: None });
+    assert_eq!(
+        lines,
+        Lines { title: "Title", detail: "Detail", tone: secondary_label(), cut: Cut::End, lit: None, wraps: false }
+    );
     let changed = lines.tone(Color32::RED).cut(Cut::Start);
     assert_eq!((changed.tone, changed.cut, changed.title), (Color32::RED, Cut::Start, "Title"));
     assert_eq!(Cut::default(), Cut::End);

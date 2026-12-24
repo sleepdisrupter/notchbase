@@ -34,6 +34,14 @@ pub fn let_hooks_hear_our_windows<T>(event_loop: &EventLoop<T>) {
     event_loop.listen_device_events(DeviceEvents::Never);
 }
 
+pub fn every_screen_has_a_menu_bar() -> bool {
+    false
+}
+
+pub fn menu_bar_height(_monitor: &MonitorHandle) -> Option<f32> {
+    None
+}
+
 pub fn hardware_notch(_monitor: &MonitorHandle) -> Option<egui::Vec2> {
     None
 }

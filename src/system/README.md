@@ -10,6 +10,7 @@ Small watchers and switches for the operating system, one folder each:
 | `calendar` | Apple Calendar events, and saving or deleting them |
 | `downloads` | Downloads in progress in the Downloads folder |
 | `focus` | Focus and Do Not Disturb |
+| `menu_extras` | Menu bar mode: hiding the other menu bar icons, reading their menus and pressing their entries, on a Mac |
 | `menus` | Where the front app's menus end, so the notch can step aside |
 | `mission_control` | Whether Mission Control or App Exposé is showing, on a Mac |
 | `permissions` | What each feature needs, whether it was granted, and asking for it |

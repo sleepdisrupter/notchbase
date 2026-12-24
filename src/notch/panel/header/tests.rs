@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::metrics::PAD;
 
 #[test]
 fn idle_covers_hardware_notch() {
@@ -29,7 +30,7 @@ fn island_row_clears_gear() {
 fn island_header_is_centered_in_its_band() {
     let n = Notch::with_preview(Style::Island, None, None);
     let (header, panel) = (n.header(), n.body_rect(n.expanded_geometry()));
-    let middle = panel.top() + n.header_height() * 0.5;
+    let middle = panel.top() + n.header_height(n.pager.page) * 0.5;
     assert_eq!(header.bar.center().y, middle, "as much room above the tabs as under them");
     assert_eq!((header.gear.center().y, header.find.center().y), (middle, middle));
     assert_eq!(header.bar.top() - panel.top(), header.body_top - header.bar.bottom());

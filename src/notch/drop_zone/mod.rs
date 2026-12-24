@@ -15,7 +15,7 @@ use crate::ui::glyph::{self, Glyph};
 use crate::ui::spring::{lerp, smoothstep};
 use crate::webvideo::Kind;
 
-use super::geometry::Geometry;
+use super::geometry::{CANVAS, Geometry};
 use super::live::video;
 use super::moves::transition::Motion;
 use super::{Mode, Notch};
@@ -96,7 +96,11 @@ impl Notch {
             Style::Notch => {
                 Geometry { w: (self.notch.x + 2.0 * 72.0).max(wide), h: self.notch.y + tall + 12.0, r: 22.0, ear: 10.0 }
             }
-            Style::Island => Geometry { w: wide, h: tall + 20.0, r: 30.0, ear: 0.0 },
+            Style::Island => {
+                // Pinned by its right end in the menu bar, it has the room to its left only.
+                let most = if self.bar.is_some() { CANVAS.x - 40.0 } else { f32::MAX };
+                Geometry { w: wide.min(most), h: tall + 20.0, r: 30.0, ear: 0.0 }
+            }
         }
     }
 

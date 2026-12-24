@@ -35,6 +35,7 @@ This is the file a first run writes on Windows with the built-in tools. Plugins 
     "all": false
   },
   "notch": {
+    "menu_bar": false,
     "open_on_hover": true,
     "wake_at_edge": true,
     "flee_from_keys": true,
@@ -216,6 +217,7 @@ All durations are in milliseconds.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `notch.menu_bar` | `false` | Menu bar mode (Mac): notchbase becomes a menu bar item and the other icons move into its menu. A screen with a camera notch keeps the notch. Needs Accessibility. **Settings › Notch › Menu bar mode**. See [Notch](Notch.md#menu-bar-mode) |
 | `notch.open_on_hover` | `true` | Open the notch when the pointer rests on it. Off, it opens on a click instead: resting on the drawn-out island lets it take the click, and moving away without clicking hands clicks back to what's underneath |
 | `notch.wake_at_edge` | `true` | An island (and a docked song or activity) ignores the pointer until it reaches the thin strip above the browser tabs: the top 7 points of the screen within 16 points of it, or the top 4 points anywhere near it. Tab close and new-tab buttons under it never wake it. Once awake it follows the pointer until it moves away. On a Mac's real notch it instead means the notch only opens while the pointer is on the notch itself, not beside or just below it. **Settings › Notch › Wake at the top edge** |
 | `notch.haptics` | `true` | A light trackpad tap as the panel or an ear opens, as switches flip and as a picker wheel rolls (Mac). **Settings › Notch › Haptics** |

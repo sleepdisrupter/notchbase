@@ -237,7 +237,6 @@ impl Notch {
         s: &Silhouette,
         tools: &[ToolView],
     ) -> Vec<Action> {
-        let seconds = self.clock.seconds();
         let drawn: Vec<(usize, Activity, Bubble, f32)> = self
             .sides
             .iter()
@@ -252,19 +251,7 @@ impl Notch {
                 continue;
             }
             let mut canvas = Canvas::new(ui.painter());
-            let spot = Rect::from_center_size(bubble.center, Vec2::splat(CONTENT));
-            match &activity {
-                Activity::Agent(agent) => agents::mark(&mut canvas, agent, bubble.center, agents::MARK, &self.spin),
-                Activity::Tool(slot, node) => {
-                    paint_lane(ui, env, &mut canvas, &mut self.textures, *slot, &[(&node.leading, spot)]);
-                }
-                Activity::Video(live) => {
-                    video::paint_leading(&mut canvas, live, self.video_look(live), bubble.center, seconds);
-                }
-                Activity::Lock(_) => {
-                    super::lock::paint_padlock(&mut canvas, bubble.center, super::lock::GLYPH, self.lock_share());
-                }
-            }
+            self.paint_as_icon(ui, env, &mut canvas, &activity, bubble.center);
             let scale = lerp(0.6, 1.0, bubble.grown.min(1.0)) * lerp(1.0, 1.0 + HOVER_GROW, hover.clamp(0.0, 1.0));
             canvas.paint(ui.painter(), bubble.center, scale, Vec2::ZERO, alpha);
             actions.extend(open_on_click(ui, &activity, &bubble, hover, tools));
@@ -279,6 +266,30 @@ impl Notch {
             actions.extend(pressed);
         }
         actions
+    }
+
+    /// An activity as one small icon.
+    pub(in crate::notch) fn paint_as_icon(
+        &mut self,
+        ui: &egui::Ui,
+        env: &Env,
+        canvas: &mut Canvas,
+        activity: &Activity,
+        center: Pos2,
+    ) {
+        match activity {
+            Activity::Agent(agent) => agents::mark(canvas, agent, center, agents::MARK, &self.spin),
+            Activity::Tool(slot, node) => {
+                let spot = Rect::from_center_size(center, Vec2::splat(CONTENT));
+                paint_lane(ui, env, canvas, &mut self.textures, *slot, &[(&node.leading, spot)]);
+            }
+            Activity::Video(live) => {
+                video::paint_leading(canvas, live, self.video_look(live), center, self.clock.seconds());
+            }
+            Activity::Lock(_) => {
+                super::lock::paint_padlock(canvas, center, super::lock::GLYPH, self.lock_share());
+            }
+        }
     }
 
     fn open_ui(

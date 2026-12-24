@@ -243,6 +243,9 @@ pub(super) fn tabs(config: &Config, hosts: &[ToolHost]) -> Vec<Tab> {
     };
     let agents = !watched(config).is_empty();
     let mut tabs: Vec<Tab> = Vec::new();
+    if super::menu_bar::wanted(config) {
+        tabs.push(Tab::core(Page::MenuBar));
+    }
     for tab in config.layout.tabs.iter().filter_map(named).chain(hosts.iter().filter_map(tool)) {
         if (agents || tab.page != Page::Agents) && !tabs.iter().any(|placed| placed.key == tab.key) {
             tabs.push(tab);

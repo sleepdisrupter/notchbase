@@ -12,6 +12,8 @@ const HOVER_MARGIN: f32 = 8.0;
 const HOVER_BELOW: f32 = 4.0;
 const EXPANDED_MARGIN: f32 = 44.0;
 const INPUT_MARGIN: f32 = 4.0;
+/// Its neighbours in the menu bar are only a few points away.
+const BAR_HOVER_MARGIN: f32 = 2.0;
 const DROP_REACH: Vec2 = vec2(110.0, 90.0);
 const DROP_MARGIN: f32 = 28.0;
 const TAB_REACH: Vec2 = vec2(60.0, 80.0);
@@ -20,7 +22,9 @@ const TAB_MARGIN: f32 = 10.0;
 impl Notch {
     pub(super) fn hover_zone(&self, g: Geometry) -> Rect {
         let b = self.bounds(g).translate(vec2(self.lean.value + self.dodge.value + self.morph.shift.value, 0.0));
-        Rect::from_min_max(pos2(b.left() - HOVER_MARGIN, 0.0), pos2(b.right() + HOVER_MARGIN, b.bottom() + HOVER_BELOW))
+        let (beside, below) =
+            if self.bar.is_some() { (BAR_HOVER_MARGIN, BAR_HOVER_MARGIN) } else { (HOVER_MARGIN, HOVER_BELOW) };
+        Rect::from_min_max(pos2(b.left() - beside, 0.0), pos2(b.right() + beside, b.bottom() + below))
     }
 
     pub(super) fn wake_zone(&self) -> Rect {

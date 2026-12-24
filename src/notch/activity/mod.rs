@@ -21,7 +21,7 @@ use crate::ui::{font, motion};
 
 use super::geometry::Geometry;
 use super::moves::transition::Motion;
-use super::notice::{ISLAND_H, ToolNotice, throttle};
+use super::notice::{ToolNotice, throttle};
 use super::{Mode, Notch};
 use device::DeviceNotice;
 use volume::Indicator;
@@ -107,6 +107,7 @@ pub(super) struct Activity {
     pub(super) swap: Spring,
     pub(super) leaving: Option<Leaving>,
     pub(super) pointer: Option<Pos2>,
+    /// The size of a message's words, or of a device's name and status.
     message_size: Option<Vec2>,
     pop_pending: bool,
     /// When a ringing alarm shakes the notch next.
@@ -197,7 +198,7 @@ impl Notch {
             if kind.pops() {
                 self.activity.arm_pop();
             }
-            if matches!(kind, ActivityKind::Message(_)) {
+            if matches!(kind, ActivityKind::Message(_) | ActivityKind::Device(_)) {
                 self.activity.message_size = None;
             }
         }
@@ -337,8 +338,8 @@ impl Notch {
             }
             (Style::Island, Some(ActivityKind::Message(_))) => {
                 let text = self.message_extent();
-                let h = if text.y > 20.0 { (text.y + 20.0).max(52.0) } else { 37.0 };
-                Geometry { w: (text.x + 36.0).clamp(126.0, 340.0), h, r: h * 0.5, ear: 0.0 }
+                let h = if text.y > 20.0 { (text.y + 20.0).max(52.0) } else { self.bar_height().unwrap_or(37.0) };
+                Geometry { w: (text.x + 36.0).clamp(self.idle_geometry().w, 340.0), h, r: h * 0.5, ear: 0.0 }
             }
         }
     }
@@ -347,8 +348,11 @@ impl Notch {
         if self.activity.message_size.is_some() {
             return;
         }
-        let Some(ActivityKind::Message(text)) = &self.activity.kind else { return };
-        self.activity.message_size = Some(message_galley(painter, text).size());
+        self.activity.message_size = match &self.activity.kind {
+            Some(ActivityKind::Message(text)) => Some(message_galley(painter, text).size()),
+            Some(ActivityKind::Device(notice)) => Some(device::size(&Canvas::new(painter), notice)),
+            _ => return,
+        };
         if self.shows_activity() {
             self.remeasured(if self.mode == Mode::Peek { Motion::Peek } else { Motion::Pop });
         }
@@ -430,11 +434,14 @@ impl Notch {
     }
 
     fn lane_center_y(&self, body: Rect, kind: &ActivityKind) -> f32 {
-        let stacked = matches!(kind, ActivityKind::Tool(notice) if self.stacks(notice));
+        let line = |notice: &ToolNotice| self.stacks(notice).then(|| self.line_h(notice));
+        let stacked = match kind {
+            ActivityKind::Tool(notice) => line(notice),
+            _ => None,
+        };
         match self.style {
             Style::Notch => body.top() + self.notch.y * 0.5,
-            Style::Island if stacked => body.top() + ISLAND_H * 0.5,
-            Style::Island => body.center().y,
+            Style::Island => stacked.map_or(body.center().y, |line| body.top() + line * 0.5),
         }
     }
 
@@ -519,7 +526,9 @@ mod tests {
     fn wide_notice_shrinks_first() {
         let mut n = island();
         let t0 = Instant::now();
-        n.start_activity(ActivityKind::Tool(sample_notice(500)), t0);
+        let mut notice = sample_notice(500);
+        notice.widths = Some([40.0, 120.0]);
+        n.start_activity(ActivityKind::Tool(notice), t0);
         n.tick(t0, Some(AWAY));
         settle(&mut n);
         let (pill, wide) = (n.idle_geometry().w, n.morph.w.value);

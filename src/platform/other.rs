@@ -53,6 +53,14 @@ pub fn until_vblank() -> Option<std::time::Duration> {
     None
 }
 
+pub fn every_screen_has_a_menu_bar() -> bool {
+    false
+}
+
+pub fn menu_bar_height(_monitor: &MonitorHandle) -> Option<f32> {
+    None
+}
+
 pub fn hardware_notch(_monitor: &MonitorHandle) -> Option<egui::Vec2> {
     None
 }

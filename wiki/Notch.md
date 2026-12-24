@@ -34,6 +34,20 @@ Every notch window has a fixed logical canvas of **680 x 600 points** (`geometry
 
 A display change (resolution, notch size, style) is applied in place with `Notch::restyle`, which retargets every spring and snaps them so the notch does not animate across a mode switch.
 
+## Menu bar mode
+
+With `notch.menu_bar` on (**Settings › Notch › Menu bar mode**, macOS only), notchbase is a menu bar item instead of an island, and the other apps' icons are hidden and listed on its [Menu Bar page](Pages.md#menu-bar-pagesmenu_bar). `Placement.bar` carries the item's seat, and `Notch.bar` the menu bar's height. It is still `Style::Island`, with these differences:
+
+- **Button.** Closed, it is a 28-point button that is pressed to open; resting on it does nothing. Its icon is whatever goes first of what's going on (`notch/bar.rs`): the top activity's, else the song's cover, else notchbase's mark. It never widens for a song or a live activity, and has no tab, hug, attraction or lean.
+- **Popups.** Notices, cards and the drop zone keep their usual size. One on a single line is as tall as the button, or as what's in it needs. They are pinned by their right end and grow to the left and down over the menu bar. The volume always pops up on its own, since there is no music pill to draw it in.
+- **Menu.** The panel opens on the [Menu Bar page](Pages.md#menu-bar-pagesmenu_bar), 240 points wide. It begins with a row for each thing going on, with its controls. A download keeps its card at the foot of the panel. Below are the other apps' icons, the pages, Find and Settings.
+- **Pages.** A page opened from the menu is 352 points wide. In place of the tabs it has its title, which leads back to the menu, and a gear.
+- **Displays.** Every display with a menu bar gets the item, whatever `displays.all` says, since the icons are gone from all of them. A display with a hardware notch is the exception: it keeps the ordinary notch, with the Menu Bar page in its panel. A display without a menu bar, as the others are with "Displays have separate Spaces" off, keeps its island if `displays.all` is on (`platform::placement::spot`).
+- **Mission Control.** The button fades out while Mission Control or App Exposé shows, and popups with it. The island and the notch stay.
+- **Files.** Dragging files onto the item opens the same [drop zone](#drop-zone).
+
+`app/menu_bar.rs` owns the mode. It keeps the icons where they are until Accessibility is allowed and the first reading is in, and shows them again for a moment to look for new ones or to open a real menu. See [Platform: macOS](Platform-macOS.md#menu-bar-mode-systemmenu_extras) for how the icons are hidden and read.
+
 ## Geometry
 
 The notch animates a small `Geometry { w, h, r, ear }`: width, height, corner radius and ear size. Four springs (`geometry::Morph`) move the current geometry toward a target. The target depends on the mode:
@@ -155,7 +169,6 @@ A tool notice (`ToolNotice`, `notch/notice/mod.rs`) is an SDK `NoticeNode` plus 
 | | Small | Medium | Large |
 | --- | --- | --- | --- |
 | Hardware notch: minimum wing on each side of the camera | 64 | 76 | 92 |
-| Island: minimum capsule width | 176 | 236 | 236 |
 
 On a hardware notch each wing is at least wide enough for the wider of the two parts plus a 10 point clearance from the camera; on an island the capsule is at least as wide as both parts plus a 12 point gap. With a below part, the notch grows downward by its height plus padding (and is at least as wide as it), and the island grows from 37 points tall to fit it under the lane.
 

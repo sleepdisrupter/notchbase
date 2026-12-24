@@ -64,6 +64,13 @@ struct NotchWords {
     detail: f32,
 }
 
+impl Music {
+    /// The cover alone, as small as an icon.
+    pub(in crate::notch) fn paint_icon(&self, canvas: &mut Canvas, art: Rect, radius: f32, now: Instant) {
+        paint_cover(canvas, self, art, radius, self.tint.at(now), now);
+    }
+}
+
 impl Notch {
     pub(super) fn paint_notch_music(&self, canvas: &mut Canvas, music: &Music, body: Rect, now: Instant) {
         let tuck = self.hug.value.clamp(0.0, 1.0);

@@ -100,6 +100,8 @@ impl Notch {
         let leads = self.music_leads();
         let main = if leads { None } else { self.activities.first().cloned() };
         let room = if self.crowded_by_menus() { 1 } else { sides::MOST };
+        // In the menu bar only the first shows, as the button's icon.
+        let room = if self.bar.is_some() { 0 } else { room };
         let sides = self.activities.iter().skip(usize::from(!leads)).take(room).cloned().collect();
         self.place_sides(sides);
         self.set_main(main);
@@ -188,6 +190,9 @@ impl Notch {
     }
 
     pub(super) fn live_geometry(&self) -> Geometry {
+        if self.bar.is_some() {
+            return self.idle_geometry();
+        }
         let [leading, trailing] = self.live.as_ref().map_or([0.0; 2], |live| live.widths);
         match self.style {
             Style::Notch => {
@@ -229,6 +234,7 @@ impl Notch {
     fn any_live_shown(&self, test: impl Fn(&Activity) -> bool) -> bool {
         (self.shows_live() && self.live.as_ref().is_some_and(|live| test(&live.activity)))
             || (self.sides_shown() && self.sides.iter().any(|side| test(&side.activity)))
+            || (self.mode == Mode::Expanded && self.is_bar_menu(self.pager.page) && self.activities.iter().any(&test))
     }
 
     pub(super) fn live_tick(&mut self) -> bool {
@@ -248,6 +254,9 @@ impl Notch {
 
     pub(super) fn live_ui(&mut self, ui: &egui::Ui, env: &Env, g: Geometry, body: Rect) -> Vec<Action> {
         self.live_controls = None;
+        if self.bar.is_some() {
+            return Vec::new();
+        }
         if let Some(leaving) = self.live_leaving.clone() {
             let parts = self.live_parts(ui, env, &leaving.live.activity, body);
             self.paint_live(ui, env, &leaving.live.activity, &parts, body, (self.leaving_alpha(&leaving), false));
@@ -272,6 +281,7 @@ impl Notch {
         let controls =
             matches!(&self.live, Some(Live { activity: Activity::Tool(_, node), .. }) if node.controls.is_some());
         let over = controls
+            && self.bar.is_none()
             && self.shows_live()
             && self.preview.is_none()
             && self.attract.value > DRAWN_OUT

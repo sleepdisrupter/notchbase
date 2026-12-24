@@ -56,6 +56,6 @@ pub use self::local_time::local_time;
 pub use self::local_time::{LocalTime, clock_24h, utc_offset_secs};
 pub use self::paths::{KnownDir, config_file, config_file_in, data_dir, local_data_dir, tools_dir, tools_dirs};
 pub use self::piped::input_is_piped;
-pub use self::placement::{Placement, Style, placements};
+pub use self::placement::{BAR_ROOM, BarSeat, Placement, Style, placements};
 #[cfg(windows)]
 pub use notchbase_wasapi::Apartment;

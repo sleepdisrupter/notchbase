@@ -50,6 +50,7 @@ impl NotchWindow {
         prime: impl FnOnce(&mut Notch),
     ) -> Result<Self, String> {
         let mut notch = Notch::new(placement.style, placement.notch_size);
+        notch.sit_in_bar(placement.bar.map(|seat| seat.height));
         prime(&mut notch);
         let canvas = notch.canvas_size();
         let mut gl = GlWindow::new(event_loop, platform::notch_window_attributes(&placement, canvas))?;
@@ -239,6 +240,7 @@ impl NotchWindow {
     pub(in crate::app) fn place(&mut self, placement: Placement) {
         if placement != self.placement {
             self.notch.restyle(placement.style, placement.notch_size);
+            self.notch.sit_in_bar(placement.bar.map(|seat| seat.height));
             self.placement = placement;
             self.redraw();
         }

@@ -15,6 +15,7 @@ pub const INSET: f32 = 14.0;
 pub const TEXT_GAP: f32 = 12.0;
 pub const HAIRLINE: f32 = 0.08;
 pub const SWITCH: Vec2 = vec2(40.0, 24.0);
+const TITLE_H: f32 = 17.0;
 const LINE_OFFSET: f32 = 8.0;
 const HAIRLINE_WIDTH: f32 = 1.0;
 const LIT_PROBE: &str = "x";
@@ -43,11 +44,14 @@ pub struct Lines<'a> {
     pub tone: Color32,
     pub cut: Cut,
     pub lit: Option<Lit>,
+    /// Where the detail is too long for one line, it takes two; one that needs even more is left out. For a narrow
+    /// card, where cutting it would leave a word or two.
+    pub wraps: bool,
 }
 
 impl<'a> Lines<'a> {
     pub fn new(title: &'a str, detail: &'a str) -> Self {
-        Self { title, detail, tone: secondary_label(), cut: Cut::End, lit: None }
+        Self { title, detail, tone: secondary_label(), cut: Cut::End, lit: None, wraps: false }
     }
 
     pub fn tone(self, tone: Color32) -> Self {
@@ -60,6 +64,10 @@ impl<'a> Lines<'a> {
 
     pub fn lit(self, lit: Option<Lit>) -> Self {
         Self { lit, ..self }
+    }
+
+    pub fn wraps(self, wraps: bool) -> Self {
+        Self { wraps, ..self }
     }
 }
 
@@ -98,6 +106,10 @@ pub fn hairline(canvas: &mut Canvas, line: Rect) {
 
 pub fn two_lines(canvas: &mut Canvas, left: f32, right: f32, center_y: f32, lines: &Lines<'_>) {
     let room = right - left;
+    if lines.wraps && lines.cut == Cut::End && canvas.text_width(lines.detail, font::caption()) > room {
+        wrapped(canvas, left, room, center_y, lines);
+        return;
+    }
     let title = controls::truncate(canvas, lines.title, font::body(), room);
     let (title_y, detail_y) =
         if lines.detail.is_empty() { (center_y, center_y) } else { (center_y - LINE_OFFSET, center_y + LINE_OFFSET) };
@@ -115,6 +127,19 @@ pub fn two_lines(canvas: &mut Canvas, left: f32, right: f32, center_y: f32, line
         }
         canvas.text(pos2(left, detail_y), Align2::LEFT_CENTER, detail, font::caption(), lines.tone);
     }
+}
+
+fn wrapped(canvas: &mut Canvas, left: f32, room: f32, center_y: f32, lines: &Lines<'_>) {
+    let detail = canvas.wrapped(lines.detail, font::caption(), lines.tone, room.max(1.0));
+    let one = Lines { detail: "", wraps: false, ..*lines };
+    if detail.rows.len() > 2 {
+        two_lines(canvas, left, left + room, center_y, &one);
+        return;
+    }
+    let tall = TITLE_H + detail.size().y;
+    let top = center_y - tall * 0.5;
+    two_lines(canvas, left, left + room, top + TITLE_H * 0.5, &one);
+    canvas.add(egui::Shape::galley(pos2(left, top + TITLE_H), detail, lines.tone));
 }
 
 /// The band behind a lit run, there only while the run is still whole in the shown (perhaps cut) text.

@@ -37,7 +37,8 @@ impl Strip {
 
 impl Notch {
     pub(in crate::notch) fn carries_indicator(&self) -> bool {
-        self.music_playing() && crate::config::current().music.in_notch
+        // The menu bar button has no room for it, so there the level pops up on its own.
+        self.bar.is_none() && self.music_playing() && crate::config::current().music.in_notch
     }
 
     pub(in crate::notch) fn show_indicator_on_music(&mut self, indicator: Indicator, now: Instant) {

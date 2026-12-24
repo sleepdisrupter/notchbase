@@ -57,7 +57,7 @@ impl Notch {
     }
 
     pub fn above_lock_screen(&self) -> bool {
-        self.locked || self.unlocked_at.is_some() || self.lock_leaving.is_some()
+        self.bar.is_none() && (self.locked || self.unlocked_at.is_some() || self.lock_leaving.is_some())
     }
 
     pub fn take_over(&mut self, spent: &Notch) {

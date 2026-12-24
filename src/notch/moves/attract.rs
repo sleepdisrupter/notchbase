@@ -31,6 +31,9 @@ impl Notch {
     pub(in crate::notch) fn attract_toward(&mut self, cursor: Option<Pos2>) -> bool {
         let distance = cursor.map(|c| distance_to_rect(self.presence(), c));
         self.wake_toward(cursor, distance);
+        if self.bar.is_some() {
+            return self.stay_out();
+        }
         let hugged = self.hug_toward(cursor);
         if self.style != Style::Island {
             return hugged;
@@ -45,6 +48,15 @@ impl Notch {
         self.attract.animate_to(attract, ATTRACT);
         self.lean.animate_to(lean, LEAN);
         moved || hugged
+    }
+
+    /// In the menu bar the shape neither tucks away nor leans.
+    fn stay_out(&mut self) -> bool {
+        let moved = self.attract.target != 1.0 || self.lean.target != 0.0 || self.hug.target != 0.0;
+        self.attract.animate_to(1.0, ATTRACT);
+        self.lean.animate_to(0.0, LEAN);
+        self.hug.animate_to(0.0, ATTRACT);
+        moved
     }
 
     pub(in crate::notch) fn reach(&self, cursor: Pos2) -> f32 {
@@ -71,7 +83,7 @@ impl Notch {
     }
 
     fn wake_toward(&mut self, cursor: Option<Pos2>, distance: Option<f32>) {
-        let edge_only = self.style == Style::Island && config::current().notch.wake_at_edge;
+        let edge_only = self.style == Style::Island && self.bar.is_none() && config::current().notch.wake_at_edge;
         self.awake = match (cursor, distance) {
             _ if !edge_only => true,
             (Some(c), Some(d)) if d < AWAKE_FAR => {
@@ -83,6 +95,7 @@ impl Notch {
 
     pub(in crate::notch) fn needs_capsule(&self) -> bool {
         self.pinned
+            || self.bar.is_some()
             || self.activity.is_live()
             || self.live.is_some()
             || self.music_revealed()

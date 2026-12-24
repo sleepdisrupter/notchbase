@@ -187,7 +187,7 @@ Command::notice(copied)
 | `.pop()` | The leading element springs in |
 | `.shake()` | The notch jolts sideways with a springy shake to get attention; also pops |
 | `.alarm()` | Shake, pop and stay, and keep ringing until dismissed: see [Alarms](#alarms) |
-| `.size(NoticeSize)` | `Small`, `Medium` (default) or `Large`: the minimum room the notice takes. The notch still grows if the content needs more |
+| `.size(NoticeSize)` | `Small`, `Medium` (default) or `Large`: the least room each side of a camera gets. The notch still grows if the content needs more, and on an island it's as wide as the content whatever the size |
 | `.into_node()` | The wire form, `protocol::NoticeNode` |
 
 The elements of a `Notice` (leading, trailing and below) are `Element<()>`: they can't carry handlers. Element builders are generic, so this happens without any extra code. For something to press, send the notice with [controls](#controls).

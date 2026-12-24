@@ -66,6 +66,8 @@ impl App {
         let now = Instant::now();
         step!("follow_config");
         self.follow_config(event_loop, now);
+        step!("sync_menu_bar");
+        self.sync_menu_bar(now);
         step!("follow_plugins");
         self.follow_plugins(event_loop, now);
         if std::mem::take(&mut self.rearrange) {

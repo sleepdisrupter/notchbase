@@ -141,6 +141,7 @@ pub(in crate::notch) struct Rig {
     pub(in crate::notch) news: bool,
     /// AI clients in every state, for Settings › Assistant. Made up; nothing here is read from the machine.
     pub(in crate::notch) connect: crate::bridge::ConnectView,
+    pub(in crate::notch) menu_bar: crate::bridge::MenuBarView,
 }
 
 impl Rig {
@@ -181,6 +182,7 @@ impl Rig {
             notice: None,
             news: false,
             connect: crate::bridge::connect_sample::mixed(),
+            menu_bar: crate::bridge::MenuBarView::default(),
         }
     }
 
@@ -290,6 +292,7 @@ impl Rig {
             open_on_hover: true,
             music_in_notch: true,
             lock_screen: true,
+            menu_bar: &self.menu_bar,
             app: AppView {
                 installed: true,
                 can_install: true,

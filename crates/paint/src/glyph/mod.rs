@@ -99,6 +99,7 @@ pub enum Glyph {
     Pin,
     Unpin,
     Shield,
+    Wifi,
 }
 
 pub fn chevron_turning(canvas: &mut Canvas, center: Pos2, size: f32, color: Color32, up: f32) {
@@ -175,6 +176,7 @@ pub fn paint(canvas: &mut Canvas, g: Glyph, center: Pos2, size: f32, color: Colo
         | Glyph::Link
         | Glyph::Gauge
         | Glyph::AirDrop
+        | Glyph::Wifi
         | Glyph::Spark
         | Glyph::Pin
         | Glyph::Unpin => misc::paint(canvas, g, &pen),

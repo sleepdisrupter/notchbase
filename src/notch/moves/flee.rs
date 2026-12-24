@@ -43,7 +43,7 @@ impl Notch {
     }
 
     pub(in crate::notch) fn shies(&self) -> bool {
-        self.scared && matches!(self.mode, Mode::Idle | Mode::Peek | Mode::Activity)
+        self.scared && self.bar.is_none() && matches!(self.mode, Mode::Idle | Mode::Peek | Mode::Activity)
     }
 
     pub(in crate::notch) fn flee_from(&mut self, cursor: Option<Pos2>) -> bool {

@@ -3,6 +3,7 @@
 mod canvases;
 mod find_page;
 pub(super) mod fixtures;
+mod menu_bar;
 mod panning;
 mod settings_page;
 pub(super) mod snapshot;

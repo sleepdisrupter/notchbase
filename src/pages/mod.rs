@@ -5,6 +5,7 @@ pub mod find;
 #[cfg(test)]
 pub(crate) mod harness;
 pub mod media;
+pub mod menu_bar;
 pub mod mixer;
 pub mod notifications;
 pub mod player;

@@ -18,6 +18,7 @@ use super::ActivityKind;
 const NOTCH_WING: f32 = 44.0;
 const NOTCH_DROP: f32 = 18.0;
 const ISLAND_W: f32 = 210.0;
+const BAR_W: f32 = 160.0;
 const ISLAND_H: f32 = 37.0;
 const INSET: f32 = 14.0;
 const GLYPH: f32 = 15.0;
@@ -133,7 +134,10 @@ impl Notch {
             Style::Notch => {
                 Geometry { w: self.notch.x + 2.0 * NOTCH_WING, h: self.notch.y + NOTCH_DROP, r: 12.0, ear: 6.0 }
             }
-            Style::Island => Geometry { w: ISLAND_W, h: ISLAND_H, r: ISLAND_H * 0.5, ear: 0.0 },
+            Style::Island => {
+                let (w, h) = self.bar_height().map_or((ISLAND_W, ISLAND_H), |h| (BAR_W, h));
+                Geometry { w, h, r: h * 0.5, ear: 0.0 }
+            }
         }
     }
 

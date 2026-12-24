@@ -17,6 +17,9 @@ const CAPSULE_ARC: usize = 10;
 const AIRDROP_DOT: f32 = 0.1;
 const AIRDROP_LOW: f32 = 0.02;
 const AIRDROP_RINGS: [(f32, f32); 2] = [(0.24, 0.62), (0.43, 0.46)];
+const WIFI_DOT: f32 = 0.09;
+const WIFI_FOOT: f32 = 0.3;
+const WIFI_ARCS: [f32; 2] = [0.34, 0.6];
 const STAR_POINTS: usize = 10;
 const PIPETTE_ROUND: usize = 12;
 const PIN: [[(f32, f32); 4]; 4] = [
@@ -84,6 +87,13 @@ pub(super) fn paint(canvas: &mut Canvas, g: Glyph, pen: &Pen) {
             for (radius, gap) in AIRDROP_RINGS {
                 let (from, to) = (FRAC_PI_2 + gap, FRAC_PI_2 + TAU - gap);
                 canvas.add(Shape::line(pen.arc(0.0, AIRDROP_LOW, radius, from, to), stroke));
+            }
+        }
+        Glyph::Wifi => {
+            canvas.circle(p(0.0, WIFI_FOOT), WIFI_DOT * s, color);
+            for radius in WIFI_ARCS {
+                let arc = pen.arc(0.0, WIFI_FOOT, radius, -0.75 * PI, -0.25 * PI);
+                canvas.add(Shape::line(arc, stroke));
             }
         }
         Glyph::Pin => pin(canvas, pen, None),

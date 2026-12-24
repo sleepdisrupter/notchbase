@@ -2,7 +2,8 @@
 
 use egui::{CornerRadius, Rect, Vec2, pos2, vec2};
 
-use crate::platform::Style;
+use crate::bridge::Page;
+use crate::platform::{BAR_ROOM, Style};
 use crate::ui::metrics::PAD;
 use crate::ui::motion;
 use crate::ui::shape::{Blob, CORNER_REACH, Wave};
@@ -18,6 +19,14 @@ const SWOLLEN: Vec2 = vec2(104.0, 14.0);
 const ISLAND_TOP: f32 = 10.0;
 const PANEL_WIDTH: f32 = 372.0;
 const NOTCH_PANEL_WINGS: f32 = 190.0;
+/// The menu under the menu bar item. The pages it leads to are nearly as wide as the island's.
+const BAR_MENU_WIDTH: f32 = 240.0;
+const BAR_PAGE_WIDTH: f32 = 352.0;
+const BAR_PANEL_RADIUS: f32 = 18.0;
+pub(super) const BAR_MENU_PAD: f32 = 8.0;
+/// The menu bar item: a button with one icon in it.
+pub const BAR_IDLE_W: f32 = 28.0;
+const BAR_INSET: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Geometry {
@@ -124,6 +133,21 @@ fn island_silhouette(g: Geometry, attract: f32, lean: f32) -> Silhouette {
     }
 }
 
+/// In the menu bar there is no edge to come out of: the shape is always out, and grows from its right end.
+fn bar_silhouette(g: Geometry, center_x: f32) -> Silhouette {
+    Silhouette {
+        center_x,
+        top: BAR_INSET,
+        w: g.w,
+        h: g.h,
+        top_r: g.r,
+        bottom_r: g.r,
+        ear: 0.0,
+        bleed_top: false,
+        wave: None,
+    }
+}
+
 pub(super) struct Morph {
     pub(super) w: Spring,
     pub(super) h: Spring,
@@ -173,27 +197,63 @@ impl Morph {
 }
 
 impl Notch {
+    /// How tall the closed shape is in the menu bar.
+    pub(super) fn bar_height(&self) -> Option<f32> {
+        self.bar.map(|height| (height - 2.0 * BAR_INSET).max(BAR_INSET))
+    }
+
+    /// The canvas's middle, or in the menu bar wherever puts the right end of something `w` wide at the item's.
+    pub(super) fn center_x(&self, w: f32) -> f32 {
+        if self.bar.is_some() { CANVAS.x - BAR_ROOM - w * 0.5 } else { CANVAS.x * 0.5 }
+    }
+
     pub(super) fn idle_geometry(&self) -> Geometry {
+        if let Some(h) = self.bar_height() {
+            return Geometry { w: BAR_IDLE_W, h, r: h * 0.5, ear: 0.0 };
+        }
         match self.style {
             Style::Notch => Geometry { w: self.notch.x, h: self.notch.y, r: 9.0, ear: 4.0 },
             Style::Island => Geometry { w: 126.0, h: 37.0, r: 18.5, ear: 0.0 },
         }
     }
 
-    pub(super) fn panel_width(&self) -> f32 {
+    /// Whether the panel shows this page as a slim menu, which the other pages are chosen from.
+    pub(super) fn is_bar_menu(&self, page: Page) -> bool {
+        self.bar.is_some() && page == Page::MenuBar
+    }
+
+    /// The panel's margin around a page.
+    pub(super) fn page_pad(&self, page: Page) -> f32 {
+        if self.is_bar_menu(page) { BAR_MENU_PAD } else { PAD }
+    }
+
+    /// How wide the panel is with this page in it.
+    pub(super) fn page_width(&self, page: Page) -> f32 {
         match self.style {
             Style::Notch => (self.notch.x + NOTCH_PANEL_WINGS).max(PANEL_WIDTH),
+            Style::Island if self.is_bar_menu(page) => BAR_MENU_WIDTH,
+            Style::Island if self.bar.is_some() => BAR_PAGE_WIDTH,
             Style::Island => PANEL_WIDTH,
         }
     }
 
+    pub(super) fn panel_width(&self) -> f32 {
+        self.page_width(self.pager.page)
+    }
+
     pub(super) fn expanded_geometry(&self) -> Geometry {
-        let h = self.header_height() + self.download_room() + self.pager.height(self.pager.page) + PAD;
+        self.page_geometry(self.pager.page)
+    }
+
+    /// The open panel with this page in it.
+    pub(super) fn page_geometry(&self, page: Page) -> Geometry {
+        let h = self.header_height(page) + self.download_room() + self.pager.height(page) + self.page_pad(page);
         let (r, ear) = match self.style {
             Style::Notch => (24.0, 12.0),
+            Style::Island if self.bar.is_some() => (BAR_PANEL_RADIUS, 0.0),
             Style::Island => (34.0, 0.0),
         };
-        Geometry { w: self.panel_width(), h, r, ear }
+        Geometry { w: self.page_width(page), h, r, ear }
     }
 
     pub(super) fn peek_of(&self, g: Geometry) -> Geometry {
@@ -240,9 +300,10 @@ impl Notch {
     pub(super) fn body_rect(&self, g: Geometry) -> Rect {
         let top = match self.style {
             Style::Notch => 0.0,
+            Style::Island if self.bar.is_some() => BAR_INSET,
             Style::Island => ISLAND_TOP,
         };
-        Rect::from_min_size(pos2(CANVAS.x * 0.5 - g.w * 0.5, top), vec2(g.w, g.h))
+        Rect::from_min_size(pos2(self.center_x(g.w) - g.w * 0.5, top), vec2(g.w, g.h))
     }
 
     pub(super) fn bounds(&self, g: Geometry) -> Rect {
@@ -253,6 +314,7 @@ impl Notch {
         let g = self.morph.current();
         let silhouette = match self.style {
             Style::Notch => notch_silhouette(g),
+            Style::Island if self.bar.is_some() => bar_silhouette(g, self.center_x(g.w)),
             Style::Island => island_silhouette(g, self.attract.value, self.lean.value),
         };
         let silhouette = self.hugged(silhouette);

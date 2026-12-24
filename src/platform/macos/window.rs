@@ -12,7 +12,7 @@ use winit::platform::macos::WindowAttributesExtMacOS as _;
 use winit::window::{Window, WindowAttributes, WindowLevel};
 
 use super::appkit::{ns_screen, ns_window};
-use crate::platform::Placement;
+use crate::platform::{BAR_ROOM, Placement};
 
 // Above the menu bar, where the hardware notch is.
 const LEVELS_ABOVE_MAIN_MENU: isize = 3;
@@ -35,13 +35,17 @@ pub fn configure_notch_window(window: &Window, placement: &Placement, canvas: eg
     let (Some(ns_window), Some(screen)) = (ns_window(window), ns_screen(&placement.monitor)) else {
         return;
     };
-    float_everywhere(&ns_window);
+    // A menu bar item isn't there while a full-screen app hides the menu bar.
+    float(&ns_window, placement.bar.is_none());
     use_srgb(&ns_window);
     let level = NSMainMenuWindowLevel + LEVELS_ABOVE_MAIN_MENU;
     if ns_window.level() != level {
         ns_window.setLevel(level);
     }
-    let frame = top_center_frame(&screen, canvas);
+    let frame = match placement.bar {
+        Some(seat) => bar_frame(&screen, canvas, seat.from_right),
+        None => top_center_frame(&screen, canvas),
+    };
     if ns_window.frame() != frame {
         ns_window.setFrame_display(frame, true);
     }
@@ -114,6 +118,15 @@ fn top_center_frame(screen: &NSScreen, canvas: egui::Vec2) -> CGRect {
     CGRect::new(CGPoint::new(x, y), CGSize::new(width, height))
 }
 
+/// Puts the canvas's right end `BAR_ROOM` past the menu bar item's.
+fn bar_frame(screen: &NSScreen, canvas: egui::Vec2, from_right: f32) -> CGRect {
+    let screen_frame = screen.frame();
+    let (width, height) = (canvas.x as CGFloat, canvas.y as CGFloat);
+    let right = screen_frame.origin.x + screen_frame.size.width - CGFloat::from(from_right - BAR_ROOM);
+    let y = screen_frame.origin.y + screen_frame.size.height - height;
+    CGRect::new(CGPoint::new((right - width).round(), y), CGSize::new(width, height))
+}
+
 fn use_srgb(window: &NSWindow) {
     let srgb = NSColorSpace::sRGBColorSpace();
     if !window.colorSpace().is_some_and(|space| space.isEqual(Some(&srgb))) {
@@ -122,10 +135,18 @@ fn use_srgb(window: &NSWindow) {
 }
 
 fn float_everywhere(window: &NSWindow) {
-    let behavior = NSWindowCollectionBehavior::CanJoinAllSpaces
+    float(window, true);
+}
+
+fn float(window: &NSWindow, over_full_screen: bool) {
+    let mut behavior = NSWindowCollectionBehavior::CanJoinAllSpaces
         | NSWindowCollectionBehavior::Stationary
-        | NSWindowCollectionBehavior::FullScreenAuxiliary
         | NSWindowCollectionBehavior::IgnoresCycle;
+    behavior |= if over_full_screen {
+        NSWindowCollectionBehavior::FullScreenAuxiliary
+    } else {
+        NSWindowCollectionBehavior::FullScreenNone
+    };
     if window.collectionBehavior() == behavior {
         return;
     }

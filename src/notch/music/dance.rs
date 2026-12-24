@@ -19,6 +19,10 @@ impl Notch {
     }
 
     pub(in crate::notch) fn music_wave(&self, g: Geometry) -> Option<Wave> {
+        // A button in the menu bar keeps still.
+        if self.bar.is_some() && self.mode != Mode::Expanded {
+            return None;
+        }
         let amount = self.music_alpha(g).max(self.dance.value.clamp(0.0, 1.0) * self.grown_past_rest(g));
         if amount <= 0.001 {
             return None;

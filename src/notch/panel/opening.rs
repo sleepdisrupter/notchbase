@@ -5,6 +5,12 @@ use crate::notch::{Mode, Notch};
 
 impl Notch {
     pub(in crate::notch) fn opens_on_click(&mut self) {
+        if self.bar.is_some() && self.has_tab(Page::MenuBar) {
+            if !self.opens_to_welcome() && !self.opens_to_news() {
+                self.pager.show(Page::MenuBar);
+            }
+            return;
+        }
         let page = self.live.as_ref().filter(|_| self.shows_live()).and_then(|live| match live.activity {
             Activity::Agent(_) => Some(Page::Agents),
             Activity::Video(_) => Some(Page::Shelf),

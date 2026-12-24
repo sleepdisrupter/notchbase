@@ -37,6 +37,8 @@ pub(crate) use self::core_audio::bundle_ids::parent_bundle_id;
 #[cfg(target_os = "macos")]
 pub(crate) use self::keys::{pid_in_key, pid_key};
 #[cfg(target_os = "macos")]
+pub(crate) use self::macos::app_icon;
+#[cfg(target_os = "macos")]
 pub use self::macos::{Listener, master, recording_apps};
 #[cfg(target_os = "macos")]
 pub(crate) use self::macos::{PropertyAddress, has_property, read_property};

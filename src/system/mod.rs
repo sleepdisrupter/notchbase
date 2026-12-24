@@ -9,6 +9,7 @@ pub(crate) mod calendar;
 pub(crate) mod dock;
 pub(crate) mod downloads;
 pub(crate) mod focus;
+pub(crate) mod menu_extras;
 pub(crate) mod menus;
 pub(crate) mod mission_control;
 pub(crate) mod permissions;

@@ -10,7 +10,7 @@ use crate::ui::spring::{SpringConfig, lerp};
 use super::attract::ATTRACT;
 
 pub(in crate::notch) const DOCK_H: f32 = 24.0;
-const DOCK_W: f32 = 176.0;
+pub(in crate::notch) const DOCK_W: f32 = 176.0;
 pub(in crate::notch) const DOCK_EAR: f32 = 5.0;
 pub(super) const TUCKED_WING: f32 = 36.0;
 pub(in crate::notch) const GLIDE: SpringConfig = SpringConfig::new(0.46, 0.8);
@@ -21,7 +21,7 @@ impl Notch {
     pub(super) fn hugs_top(&self) -> bool {
         let music = self.shows_music() && self.strip.is_none();
         let live = self.style == Style::Island && self.shows_live();
-        self.mode == Mode::Idle && !self.pinned && (music || live)
+        self.mode == Mode::Idle && !self.pinned && self.bar.is_none() && (music || live)
     }
 
     pub(super) fn hug_toward(&mut self, cursor: Option<Pos2>) -> bool {

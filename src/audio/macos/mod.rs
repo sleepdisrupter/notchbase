@@ -17,7 +17,7 @@ mod streams;
 mod symbols;
 mod taps;
 
-pub(crate) use app_icon::file_icon;
+pub(crate) use app_icon::{app_icon, file_icon};
 pub(crate) use app_labels::{load_label, running_app};
 pub use backend::Backend;
 pub(crate) use processes::responsible_pid;

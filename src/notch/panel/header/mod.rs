@@ -17,6 +17,7 @@ use crate::ui::{controls, rows, scroll, swipe};
 mod badge;
 mod corners;
 mod pill;
+mod title;
 
 pub(in crate::notch) use badge::Badges;
 pub(in crate::notch) use pill::LiquidPill;
@@ -53,20 +54,27 @@ struct Lane {
 }
 
 impl Notch {
-    pub(in crate::notch) fn header_height(&self) -> f32 {
+    pub(in crate::notch) fn header_height(&self, page: Page) -> f32 {
         match self.style {
             Style::Notch => self.notch.y + 44.0,
+            // The menu has no header, only its margin.
+            Style::Island if self.is_bar_menu(page) => self.page_pad(page),
             Style::Island => 48.0,
         }
     }
 
     pub(in crate::notch) fn header(&self) -> Header {
-        let panel = self.body_rect(self.expanded_geometry());
-        let body_top = panel.top() + self.header_height();
+        self.header_of(self.pager.page)
+    }
+
+    fn header_of(&self, page: Page) -> Header {
+        let panel = self.body_rect(self.page_geometry(page));
+        let height = self.header_height(page);
+        let body_top = panel.top() + height;
         let (center_y, gear_y) = match self.style {
             Style::Notch => (panel.top() + self.notch.y + 19.0, panel.top() + self.notch.y * 0.5),
             Style::Island => {
-                let middle = panel.top() + self.header_height() * 0.5;
+                let middle = panel.top() + height * 0.5;
                 (middle, middle)
             }
         };

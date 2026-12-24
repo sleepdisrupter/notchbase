@@ -4,6 +4,7 @@
 
 mod activity;
 mod ask;
+mod bar;
 mod crossfade;
 mod drop_zone;
 mod frame;
@@ -48,6 +49,7 @@ use panel::pages::Pages;
 use preview::Preview;
 
 pub use drop_zone::layouts::Pick;
+pub use geometry::BAR_IDLE_W;
 pub use preview::sample_thumbnail;
 
 /// The notch dancing to music: 60 frames a second, as smooth as most displays show anything.
@@ -68,6 +70,8 @@ enum Mode {
 pub struct Notch {
     style: Style,
     notch: Vec2,
+    /// How tall the menu bar is, while notchbase sits in it as a menu bar item.
+    bar: Option<f32>,
     preview: Option<Preview>,
 
     mode: Mode,
@@ -154,6 +158,8 @@ pub struct Notch {
     locked: bool,
     /// Mission Control or App Exposé is showing: the notch stays closed and lets the pointer through to it.
     in_mission_control: bool,
+    /// 1 while it's there to see. In the menu bar it goes along with the bar when Mission Control comes.
+    presence: Spring,
     unlocked_at: Option<Instant>,
     lock_leaving: Option<live::lock::Leaving>,
     taking_over: bool,
@@ -182,6 +188,7 @@ impl Notch {
         let mut at_rest = Self {
             style,
             notch,
+            bar: None,
             preview: None,
             mode: Mode::Idle,
             pinned: false,
@@ -263,6 +270,7 @@ impl Notch {
             menu_edge: None,
             locked: false,
             in_mission_control: false,
+            presence: Spring::new(1.0, ATTRACT, UNIT_PRECISION),
             unlocked_at: None,
             lock_leaving: None,
             taking_over: false,
@@ -306,6 +314,7 @@ impl Notch {
             return false;
         }
         (self.mode != Mode::Idle && self.input_zone().contains(cursor))
+            || self.on_side_menu(cursor)
             || self.awaits_click(cursor)
             || self.side_takes_input(cursor)
             || self.hovers_live_controls(Some(cursor))
@@ -378,6 +387,7 @@ impl Notch {
             return;
         }
         self.in_mission_control = showing;
+        self.follow_mission_control();
         self.hover_armed = false;
         if showing {
             self.pinned = false;
@@ -476,6 +486,9 @@ impl Notch {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, data: &PanelData, dt: f32) -> Vec<Action> {
+        if self.presence.value < 1.0 {
+            ui.set_opacity(self.presence.value.max(0.0));
+        }
         let painter = ui.painter().clone();
         let env = Env {
             style: self.style,
@@ -500,6 +513,7 @@ impl Notch {
         let lived = self.live_ui(ui, &env, g, body);
         self.lock_leaving_ui(ui, g, body);
         let pressed = self.sides_ui(ui, &env, &silhouette, data.tools);
+        self.bar_icon_ui(ui, &env, body);
         self.music_ui(&painter, g, body);
         self.drop_ui(&painter, g, body);
         actions.extend(self.ask_ui(ui, &painter, g, body));

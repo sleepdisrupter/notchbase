@@ -40,6 +40,14 @@ Data comes from `PanelData`, which the app builds each frame (see [Architecture]
 
 The default tabs are **Media**, **Tools**, **Shelf**, **Agents**, **Stats** and **Calendar** (Agents only while an agent is turned on in Settings); the sound mixer lives on the Media page, behind the chevron at the end of its volume row. Reorder them with `layout.tabs` in `config.json`, for example `["calendar", "media", "tools", "shelf", "stats"]` puts Calendar first; leave a built-in key out to hide it, or add `sound` for a tab with the mixer alone. Tools that ask for a header tab in their manifest, such as the bundled Calendar, go wherever they're listed, or after the listed tabs when they aren't. The tabs are the row of icons along the top of the open panel, which makes room without hiding anything when it gets crowded; see [Notch](Notch.md#the-page-icons-notchpanelheader). The notch opens on `notch.start_page` (Tools by default), on the Shelf page while the shelf holds anything, or else on the Media page when a song is known and `music.open_to_player` is on. Ahead of all of them, while this version's notes are unseen, it opens on [What's New](#whats-new-pageswhats_new). Dropping files on the notch opens the Shelf page. See [Configuration](Configuration.md) and [Notch](Notch.md#the-open-panel) for the header and pager.
 
+## Menu Bar (`pages/menu_bar`)
+
+What the panel opens on while [menu bar mode](Notch.md#menu-bar-mode) is on: a menu with what's going on, the icons notchbase hid (each with its app's icon), the pages, Find and Settings. A press on a page opens it (`take_chosen`). On a screen with a camera notch it is the first tab instead, and lists only the icons. Resting on an icon, or clicking it, opens its menu beside the panel (`side.rs`), with the ticks, shortcuts, separators and greyed-out entries the app gave it, and resting on an entry with a submenu opens that beside the first. Crossing other rows on the way to a menu doesn't close it. The menus reach past the panel, so they count as part of it for the pointer (`Notch::on_side_menu`). A menu taller than the window scrolls.
+
+Pressing an entry (`Action::PressMenuEntry`) does what it does in the app's own menu. An icon without a readable menu, such as Wi-Fi or Battery, comes back when clicked and opens its own popup (`Action::OpenMenuExtra`), then hides again once that closes; right-clicking any icon does the same. **Look for new icons** (`Action::LookAtMenuBar`) shows them all for a moment to find ones added since.
+
+Without Accessibility the page asks for it (`Action::AllowMenuBar`).
+
 ## Media (`pages/media`)
 
 All audio lives on the Media page: now playing on top, then, 10 points below it, a single 22 point row from the [mixer](#sound-pagesmixer): a round speaker well at the left (click it to mute), the Output slider with its live level meter, drawn as an 8 point track that thickens to 12 while hovered or dragged (`FOLD_TRACK` in `pages/mixer/layout.rs`), and a round **chevron** well of the same size at the right end. Clicking the chevron springs the rest of the mixer open beneath the row, in place: the Output device picker (the "Output" label and its popup), the Input row and the Apps section; the chevron turns to point up, and clicking again folds them away. The open state belongs to the page and is not saved. The page draws its own folded `MixerPage` (`MixerPage::folded`) in the rect under the player, and its height is the player's plus that gap plus the mixer's, which while folded is just the row and while opening grows by the spring's share of everything below it.
@@ -208,6 +216,7 @@ The notch rows (`pages/settings/notch.rs`):
 
 | Row | Effect |
 | --- | --- |
+| **Menu bar mode** | macOS only: notchbase becomes a menu bar item and holds the other icons (`notch.menu_bar`). See [Notch](Notch.md#menu-bar-mode) |
 | **Volume indicator** | replaces the system volume and media popups (`volume.indicator`). See [Volume and Media Keys](Volume-and-Media-Keys.md) |
 | **Brightness indicator** | macOS only: replaces the system brightness popup (`brightness.indicator`). See [Volume and Media Keys](Volume-and-Media-Keys.md#brightness-keys) |
 | **Bluetooth device notices** | a notice when a device connects or disconnects (`bluetooth.indicator`). See [Bluetooth](Bluetooth.md) |

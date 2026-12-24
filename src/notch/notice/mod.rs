@@ -28,6 +28,8 @@ use banner::Banner;
 const CAMERA_CLEARANCE: f32 = 10.0;
 const ISLAND_GAP: f32 = 12.0;
 pub(super) const ISLAND_H: f32 = 37.0;
+/// Room above and below what a notice says, and its buttons, in the menu bar.
+const BAR_PAD: f32 = 3.0;
 const BELOW_PAD: f32 = 10.0;
 const SPLIT_GAP: f32 = 8.0;
 const SPLIT_EAR: f32 = 5.0;
@@ -38,6 +40,8 @@ pub(super) struct ToolNotice {
     pub(super) slot: ToolSlot,
     pub(super) node: Box<NoticeNode>,
     pub(super) widths: Option<[f32; 2]>,
+    /// The taller of the two.
+    pub(super) tall: f32,
     pub(super) below: Vec2,
     pub(super) controls: Vec2,
     pub(super) banner: Banner,
@@ -51,6 +55,7 @@ impl ToolNotice {
             slot,
             node: Box::new(node),
             widths: None,
+            tall: 0.0,
             below: Vec2::ZERO,
             controls: Vec2::ZERO,
             banner: Banner::default(),
@@ -63,13 +68,6 @@ impl ToolNotice {
             NoticeSize::Small => 64.0,
             NoticeSize::Medium => 76.0,
             NoticeSize::Large => 92.0,
-        }
-    }
-
-    fn island_width(&self) -> f32 {
-        match self.node.size {
-            NoticeSize::Small => 176.0,
-            NoticeSize::Medium | NoticeSize::Large => 236.0,
         }
     }
 }
@@ -129,11 +127,20 @@ impl Notch {
         }
     }
 
+    /// How tall the line of a capsule is: as tall as the closed button in the menu bar, or as what's in it.
+    pub(super) fn line_h(&self, notice: &ToolNotice) -> f32 {
+        match self.bar_height().filter(|_| notice.node.below.is_none()) {
+            Some(bar) => bar.max(notice.tall.max(notice.controls.y) + 2.0 * BAR_PAD).min(ISLAND_H),
+            None => ISLAND_H,
+        }
+    }
+
+    /// As wide as what it says, and never narrower than the closed shape.
     fn capsule(&self, notice: &ToolNotice) -> Geometry {
         let [leading, trailing] = notice.widths.unwrap_or_default();
         let lane = 2.0 * LANE_INSET + leading + ISLAND_GAP + trailing + self.inline_reach(notice);
-        let w = notice.island_width().max(lane).max(notice.below.x + 2.0 * LANE_INSET);
-        let h = if notice.node.below.is_some() { ISLAND_H + notice.below.y + BELOW_PAD } else { ISLAND_H };
+        let w = self.idle_geometry().w.max(lane).max(notice.below.x + 2.0 * LANE_INSET);
+        let h = if notice.node.below.is_some() { ISLAND_H + notice.below.y + BELOW_PAD } else { self.line_h(notice) };
         Geometry { w, h, r: h * 0.5, ear: 0.0 }
     }
 
@@ -149,8 +156,9 @@ impl Notch {
         let canvas = Canvas::new(painter);
         let measure = Measure { canvas: &canvas, env, slot: notice.slot };
         let room = CANVAS.x;
-        let widths = [measure.size(&notice.node.leading, room).x, measure.size(&notice.node.trailing, room).x];
-        notice.widths = Some(widths);
+        let [leading, trailing] = [&notice.node.leading, &notice.node.trailing].map(|node| measure.size(node, room));
+        notice.widths = Some([leading.x, trailing.x]);
+        notice.tall = leading.y.max(trailing.y);
         notice.below = notice.node.below.as_ref().map_or(Vec2::ZERO, |below| measure.size(below, MESSAGE_WRAP));
         notice.controls = notice.node.controls.as_ref().map_or(Vec2::ZERO, |node| measure.size(node, MESSAGE_WRAP));
         if notice.node.banner {
@@ -159,6 +167,7 @@ impl Notch {
         let motion = match (std::mem::take(&mut notice.reshaped), self.mode) {
             (true, _) => Motion::Open,
             (false, Mode::Peek) => Motion::Peek,
+            (false, _) if notice.node.shake => Motion::Alert,
             (false, _) => Motion::Pop,
         };
         if self.shows_activity() {

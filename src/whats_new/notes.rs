@@ -95,7 +95,27 @@ const MCP: &str = "Your AIs can show progress and ask you here";
 const REPLAY: &str = "Save the last minute of your screen in one press";
 const USAGE: &str = "A live card for each AI on the Stats page";
 
+#[cfg(target_os = "macos")]
+const MENU_BAR: &str = "Turn it on in Settings, under Notch";
+#[cfg(target_os = "macos")]
+const ICONS: &str = "Your other icons and their menus are one hover away";
+#[cfg(target_os = "macos")]
+const FITTED: &str = "Each one is as wide as what it says";
+#[cfg(target_os = "macos")]
+const DROPS: &str = "Drag files onto it, just like the notch";
+
 pub(super) static NOTES: &[Release] = &[
+    #[cfg(target_os = "macos")]
+    Release {
+        version: "0.38.0",
+        picture: None,
+        changes: &[
+            Change { glyph: Glyph::Display, title: "Menu bar mode", caption: MENU_BAR },
+            Change { glyph: Glyph::Grid, title: "A tidy menu bar", caption: ICONS },
+            Change { glyph: Glyph::Tray, title: "Still takes your files", caption: DROPS },
+            Change { glyph: Glyph::Bell, title: "Notices that fit", caption: FITTED },
+        ],
+    },
     Release {
         version: "0.37.0",
         picture: None,

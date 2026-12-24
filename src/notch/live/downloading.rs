@@ -148,8 +148,8 @@ impl Notch {
     ) -> (Canvas, Vec<Action>) {
         let mut canvas = Canvas::new(painter);
         let mut actions = Vec::new();
-        let left = self.body_rect(self.expanded_geometry()).left() + PAD;
-        let width = self.panel_width() - 2.0 * PAD;
+        let left = self.body_rect(self.expanded_geometry()).left() + self.page_pad(self.pager.page);
+        let width = self.panel_width() - 2.0 * self.page_pad(self.pager.page);
         let seconds = self.clock.seconds();
         let shown: Vec<(VideoLive, f32, Look)> = (self.downloading.rows.iter())
             .map(|(_, live, shown)| (live.clone(), shown, self.video_look(live)))

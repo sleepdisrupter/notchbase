@@ -19,6 +19,7 @@ pub(super) fn color(strength: f32) -> Color32 {
 impl Notch {
     pub(super) fn keyline(&self, s: &Silhouette) -> f32 {
         match self.style {
+            Style::Island if self.bar.is_some() => 0.0,
             Style::Island => 1.0 - s.docking(),
             Style::Notch => 0.0,
         }
