@@ -15,7 +15,9 @@ use objc2_core_foundation::CGSize;
 use objc2_core_graphics::{CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGImageAlphaInfo};
 use objc2_foundation::{NSString, NSUserDefaults};
 
+use super::cover::Cover;
 use crate::platform::BarSeat;
+use crate::poll::Wake;
 use crate::system::menu_extras::blanks::{Room, widths};
 
 const SEAT: &str = "notchbase-seat";
@@ -36,12 +38,20 @@ pub struct BarItems {
     rooms: Vec<Room>,
     hiding: bool,
     width: f64,
+    cover: Option<Cover>,
 }
 
 impl BarItems {
-    pub fn new() -> Option<Self> {
+    pub fn new(wake: Wake) -> Option<Self> {
         MainThreadMarker::new()?;
-        Some(Self { seat: item(SEAT, 1), blanks: Vec::new(), rooms: Vec::new(), hiding: false, width: 0.0 })
+        Some(Self {
+            seat: item(SEAT, 1),
+            blanks: Vec::new(),
+            rooms: Vec::new(),
+            hiding: false,
+            width: 0.0,
+            cover: Cover::new(wake),
+        })
     }
 
     pub fn hide(&mut self) {
@@ -51,6 +61,13 @@ impl BarItems {
 
     pub fn reveal(&mut self) {
         self.hiding = false;
+        if let Some(cover) = &mut self.cover {
+            cover.hide();
+        }
+        self.remove_blanks();
+    }
+
+    fn remove_blanks(&mut self) {
         for (blank, _) in self.blanks.drain(..) {
             NSStatusBar::systemStatusBar().removeStatusItem(&blank);
         }
@@ -68,13 +85,13 @@ impl BarItems {
         let mut rooms = self.rooms.clone();
         for room in &mut rooms {
             let notch = end_of_the_notch(room, mtm);
-            (room.menus, room.notched) = (room.menus.max(notch), notch > 0.0);
+            room.notched = notch > 0.0;
+            room.menus = room.menus.max(notch);
         }
         let now: Vec<f64> = self.blanks.iter().map(|(_, width)| *width).collect();
         let widths = widths(&rooms, taken, &now);
         if widths.len() != self.blanks.len() {
-            self.reveal();
-            self.hiding = true;
+            self.remove_blanks();
             self.blanks = (0..widths.len()).map(|index| (item(&format!("{BLANK}-{index}"), index + 2), 0.0)).collect();
         }
         for ((blank, now), width) in self.blanks.iter_mut().zip(widths) {
@@ -82,6 +99,23 @@ impl BarItems {
                 *now = width;
                 size(blank, width, mtm);
             }
+        }
+    }
+
+    /// Keeps what's left over beside a camera notch covered while the icons are hidden, unless the menu bar isn't
+    /// there to cover.
+    pub fn cover(&mut self, there: bool) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let taken = self.taken(mtm);
+        let Some(cover) = &mut self.cover else { return };
+        if !self.hiding || !there {
+            return cover.hide();
+        }
+        // Until macOS has placed the item again, everything stays as it is.
+        if let Some(taken) = taken {
+            let mut rooms = self.rooms.clone();
+            rooms.iter_mut().for_each(|room| room.notched = end_of_the_notch(room, mtm) > 0.0);
+            cover.follow(&rooms, taken, mtm);
         }
     }
 

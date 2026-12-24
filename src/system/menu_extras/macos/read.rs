@@ -48,6 +48,8 @@ const NOT_THERE: &str = "That menu bar icon is gone";
 const NOT_PRESSED: &str = "Couldn't do that in the menu";
 
 const ON_SCREEN_ONLY: u32 = 1;
+/// `kCGMainMenuWindowLevel`.
+const MENU_BAR_LAYER: f64 = 24.0;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -422,6 +424,18 @@ fn windows() -> Vec<Retained<NSDictionary>> {
     let raw = unsafe { CGWindowListCopyWindowInfo(ON_SCREEN_ONLY, 0) };
     let windows = unsafe { Retained::from_raw(raw.cast_mut().cast::<NSArray<NSDictionary>>()) };
     windows.map(|windows| windows.to_vec()).unwrap_or_default()
+}
+
+/// The window macOS draws a display's menu bar in, for the display with this left edge and width.
+pub(super) fn menu_bar_window((left, width): (f64, f64)) -> Option<u32> {
+    let bounds = NSString::from_str("kCGWindowBounds");
+    let bounds: &AnyObject = &bounds;
+    let it = |window: &Retained<NSDictionary>| {
+        let place = window.objectForKey(bounds).and_then(|place| place.downcast::<NSDictionary>().ok());
+        number(window, "kCGWindowLayer") == Some(MENU_BAR_LAYER)
+            && place.is_some_and(|place| number(&place, "X") == Some(left) && number(&place, "Width") == Some(width))
+    };
+    windows().iter().find(|window| it(window)).and_then(|window| number(window, "kCGWindowNumber")).map(|id| id as u32)
 }
 
 /// The windows floating over the ordinary ones, other than notchbase's.

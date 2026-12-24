@@ -116,6 +116,26 @@ fn pairs(rooms: &[Room], taken: f64, now: &[f64]) -> Vec<f64> {
     first.into_iter().chain(pairs.into_iter().flat_map(|width| [width, width])).collect()
 }
 
+/// A part of a display's menu bar, from its left edge.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Stretch {
+    pub start: f64,
+    pub width: f64,
+}
+
+/// How far a cover reaches under notchbase's own item, which is empty beside a notch.
+#[cfg(any(target_os = "macos", test))]
+const OVERLAP: f64 = 6.0;
+
+/// What's between a camera notch, which ends at `notch`, and notchbase's item. Nothing when the app's menus don't fit
+/// in the room `left` of the notch, as the rest of them go there.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn left_over(room: &Room, notch: f64, left: f64, taken: f64) -> Option<Stretch> {
+    let width = room.width - taken + OVERLAP - notch;
+    (room.notched && room.menus <= left && width > OVERLAP).then_some(Stretch { start: notch, width })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +192,21 @@ mod tests {
             assert_eq!(all.len(), 5, "their number stays the same");
             assert_eq!(widths(&[notched(), room(1080.0, menus)], TAKEN, &all), all, "and nothing moves again");
         }
+    }
+
+    #[test]
+    fn a_cover_goes_from_the_notch_to_the_item() {
+        let finder = Room { menus: 392.0, ..notched() };
+        let cover = left_over(&finder, 824.5, 645.5, TAKEN).expect("something to cover");
+        assert_eq!(cover.start, 824.5);
+        assert_eq!(cover.start + cover.width, 1470.0 - TAKEN + OVERLAP);
+    }
+
+    #[test]
+    fn a_cover_never_hides_menus() {
+        let long = Room { menus: 700.0, ..notched() };
+        assert_eq!(left_over(&long, 824.5, 645.5, TAKEN), None, "the rest of them are right of the notch");
+        assert_eq!(left_over(&room(1470.0, 392.0), 0.0, 0.0, TAKEN), None, "and none without a notch");
     }
 
     #[test]

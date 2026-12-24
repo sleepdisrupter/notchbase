@@ -137,6 +137,10 @@ impl App {
         if let Some(request) = bar.icons.due(now) {
             bar.extras.ask(request);
         }
+        let there = !self.in_mission_control() && !self.screen_locked();
+        if let Some(bar) = &mut self.menu_bar.running {
+            bar.items.cover(there);
+        }
         if heard {
             self.redraw_notch();
         }
@@ -146,9 +150,10 @@ impl App {
     }
 
     fn start_menu_bar(&self) -> Option<Running> {
-        let mut items = BarItems::new()?;
+        let wake = super::events::wake(&self.proxy);
+        let mut items = BarItems::new(wake.clone())?;
         items.set_width(crate::notch::BAR_IDLE_W);
-        let extras = MenuExtras::start(super::events::wake(&self.proxy));
+        let extras = MenuExtras::start(wake);
         Some(Running { extras, items, icons: Icons::Out, seat: None, watching: false, newcomers: false })
     }
 
