@@ -217,6 +217,7 @@ The notch rows (`pages/settings/notch.rs`):
 | Row | Effect |
 | --- | --- |
 | **Menu bar mode** | macOS only: notchbase becomes a menu bar item and holds the other icons (`notch.menu_bar`). See [Notch](Notch.md#menu-bar-mode) |
+| **Keep in the menu bar** | with menu bar mode on: a switch per icon for whether it stays in the menu bar, and one for all of macOS's own (`pages/settings/extras.rs`) |
 | **Volume indicator** | replaces the system volume and media popups (`volume.indicator`). See [Volume and Media Keys](Volume-and-Media-Keys.md) |
 | **Brightness indicator** | macOS only: replaces the system brightness popup (`brightness.indicator`). See [Volume and Media Keys](Volume-and-Media-Keys.md#brightness-keys) |
 | **Bluetooth device notices** | a notice when a device connects or disconnects (`bluetooth.indicator`). See [Bluetooth](Bluetooth.md) |

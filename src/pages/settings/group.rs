@@ -7,6 +7,7 @@ use super::assistant::{self, Section};
 use super::catalog::{self, Kind};
 use super::dock;
 use super::editing::Editing;
+use super::extras;
 use super::find;
 use super::item::{Item, Went, notifications_summary};
 use super::notch::{self, NotchRow};
@@ -21,6 +22,7 @@ use crate::ui::metrics::GAP;
 use crate::ui::{controls, font};
 
 const HINT_H: f32 = 22.0;
+const REST: &str = "Behaviour";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Group {
@@ -137,7 +139,22 @@ impl Group {
         let mut blocks = vec![Block::Section(self.title().to_owned())];
         match self {
             Group::Popups => blocks.push(items(notch::POPUPS)),
-            Group::Notch => blocks.push(items(notch::NOTCH)),
+            Group::Notch => {
+                let extras = extras::rows(data.menu_bar);
+                if extras.is_empty() {
+                    blocks.push(items(notch::NOTCH));
+                } else {
+                    // Right under the switch they belong to.
+                    let (mode, rest): (Vec<NotchRow>, Vec<NotchRow>) =
+                        notch::NOTCH.iter().partition(|row| **row == NotchRow::MenuBar);
+                    blocks.push(items(&mode));
+                    blocks.push(Block::Section(extras::TITLE.to_owned()));
+                    blocks.push(Block::Card(extras.into_iter().map(Item::Extra).collect()));
+                    blocks.push(Block::Hint(extras::HINT));
+                    blocks.push(Block::Section(REST.to_owned()));
+                    blocks.push(items(&rest));
+                }
+            }
             Group::Windows => blocks.push(items(notch::WINDOWS)),
             Group::Find => blocks.push(Block::Card(find::ROWS.iter().copied().map(Item::Find).collect())),
             Group::Assistant => {

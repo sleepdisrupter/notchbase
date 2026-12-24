@@ -54,6 +54,7 @@ impl Notch {
             crate::platform::haptic(crate::platform::Feel::Snap);
         }
         self.mode = mode;
+        self.follow_the_bar();
         self.dwell_until = None;
         self.leave_until = None;
         self.retarget(motion);
@@ -106,8 +107,8 @@ impl Notch {
         }
     }
 
-    pub(in crate::notch) fn follow_mission_control(&mut self) {
-        let there = self.bar.is_none() || !self.in_mission_control;
+    pub(in crate::notch) fn follow_the_bar(&mut self) {
+        let there = self.bar.is_none() || !(self.in_mission_control || self.left_with_the_bar());
         fade(&mut self.presence, there, LAYER_IN, LAYER_OUT);
     }
 
@@ -249,6 +250,7 @@ impl Notch {
         self.lean.animate_to(0.0, LEAN);
         self.hug.animate_to(0.0, ATTRACT);
         self.arrange();
+        self.follow_the_bar();
         self.retarget(Motion::Resize);
         self.snap();
     }

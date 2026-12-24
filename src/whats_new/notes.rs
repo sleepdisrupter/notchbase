@@ -104,7 +104,21 @@ const FITTED: &str = "Each one is as wide as what it says";
 #[cfg(target_os = "macos")]
 const DROPS: &str = "Drag files onto it, just like the notch";
 
+#[cfg(target_os = "macos")]
+const KEEP: &str = "Pick which icons stay in Settings, under Notch";
+#[cfg(target_os = "macos")]
+const FULL_SCREEN: &str = "The button leaves with the menu bar";
+
 pub(super) static NOTES: &[Release] = &[
+    #[cfg(target_os = "macos")]
+    Release {
+        version: "0.39.0",
+        picture: None,
+        changes: &[
+            Change { glyph: Glyph::Display, title: "Keep icons in the menu bar", caption: KEEP },
+            Change { glyph: Glyph::Frames, title: "Out of the way in full screen", caption: FULL_SCREEN },
+        ],
+    },
     #[cfg(target_os = "macos")]
     Release {
         version: "0.38.0",

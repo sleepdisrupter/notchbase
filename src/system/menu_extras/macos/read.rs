@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::ColorImage;
@@ -14,19 +15,23 @@ use objc2_app_kit::{
     NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
     NSWorkspaceDidActivateApplicationNotification,
 };
+use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
 
 use super::ax::Element;
+use super::moves;
 use super::own::{self, Deed};
-use super::rooms::Rooms;
+use super::rooms::{Rooms, displays_with_ids};
 use crate::bridge::{Charge, ExtraIcon, MenuEntry, MenuExtra, SystemExtra};
-use crate::poll::{Observation, Shift};
+use crate::poll::{Observation, Shift, Wake, lock};
 use crate::system::menu_extras::entries::{Raw, app_name, entries, id};
-use crate::system::menu_extras::{Desk, Report, Request};
+use crate::system::menu_extras::{Desk, Report, Request, Seat};
 use crate::system::permissions::macos::accessibility::trusted;
 
 /// The process macOS draws the menu bar in, whose own icons are Wi-Fi, the battery and the like.
 const AGENT: &str = "com.apple.MenuBarAgent";
+/// The one that puts them there before macOS 27.
+const CONTROL_CENTER: &str = "com.apple.controlcenter";
 const ITS_ICONS: &str = "com.apple.menuextra.";
 /// These always stay in the menu bar, right of notchbase.
 const STAY: [&str; 2] = ["com.apple.menuextra.controlcenter", "com.apple.menuextra.clock"];
@@ -50,6 +55,10 @@ const NOT_PRESSED: &str = "Couldn't do that in the menu";
 const ON_SCREEN_ONLY: u32 = 1;
 /// `kCGMainMenuWindowLevel`.
 const MENU_BAR_LAYER: f64 = 24.0;
+/// A menu bar on its way in or out of a full-screen app may be this far from the top.
+const LOWEST_TOP: f64 = 10.0;
+/// Between looks for the menu bar while one is away: it's back the moment the pointer pushes against the top.
+const BAR_CHECK: Duration = Duration::from_millis(200);
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -63,6 +72,8 @@ struct Kept {
     pid: i32,
     icon: ExtraIcon,
     charge: Option<Charge>,
+    /// It's right of notchbase's own item, so it's never hidden.
+    stays: bool,
     menu: Option<Element>,
     entries: Vec<MenuEntry>,
     handles: HashMap<u64, Handle>,
@@ -101,12 +112,21 @@ pub(in crate::system::menu_extras) fn work(shift: &Shift<Desk>) {
     let mut told_of_newcomers = false;
     let mut opened = false;
     let mut rooms = Rooms::default();
+    let mut bars = Bars::default();
     // Another app in front has other menus, so the room is another too.
+    let new_space = Arc::new(AtomicBool::new(false));
     let _switches = autoreleasepool(|_| {
         let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+        let (wake, flag) = (shift.waker(), Arc::clone(&new_space));
+        let spaces: Wake = Arc::new(move || {
+            flag.store(true, Ordering::Release);
+            wake();
+        });
         unsafe {
-            [NSWorkspaceDidActivateApplicationNotification, NSWorkspaceActiveSpaceDidChangeNotification]
-                .map(|name| Observation::new(&workspace, name, shift.waker()))
+            [
+                Observation::new(&workspace, NSWorkspaceDidActivateApplicationNotification, shift.waker()),
+                Observation::new(&workspace, NSWorkspaceActiveSpaceDidChangeNotification, spaces),
+            ]
         }
     });
     while shift.on_duty() {
@@ -118,8 +138,15 @@ pub(in crate::system::menu_extras) fn work(shift: &Shift<Desk>) {
                 allowed = Some(now_allowed);
                 desk.reports.post(Report::Allowed(now_allowed));
             }
+            // The menu bar may go a moment after a full-screen app came.
+            if new_space.swap(false, Ordering::Acquire) {
+                rooms.expect_changes();
+            }
             if now_allowed && let Some(rooms) = rooms.look() {
                 desk.reports.post(Report::Rooms(rooms));
+            }
+            if let Some(away) = bars.look() {
+                desk.reports.post(Report::BarsAway(away));
             }
             for request in desk.requests.take_all() {
                 match request {
@@ -132,7 +159,8 @@ pub(in crate::system::menu_extras) fn work(shift: &Shift<Desk>) {
                         }
                     }
                     Request::Scan => {
-                        reader.scan();
+                        let seat = *lock(&desk.seat);
+                        reader.scan(seat);
                         told_of_newcomers = false;
                         reader.tell(desk);
                         desk.reports.post(Report::Scanned);
@@ -142,6 +170,10 @@ pub(in crate::system::menu_extras) fn work(shift: &Shift<Desk>) {
                         if !reader.press(id) {
                             desk.reports.post(Report::Failed(NOT_PRESSED));
                         }
+                    }
+                    Request::Move { key, stay } => {
+                        let seat = *lock(&desk.seat);
+                        desk.reports.post(Report::Moved(seat.is_some_and(|seat| moves::go(&key, stay, seat))));
                     }
                     Request::Open(key) => {
                         match find(&key) {
@@ -168,17 +200,18 @@ pub(in crate::system::menu_extras) fn work(shift: &Shift<Desk>) {
         });
         let again = if watching { FRESH } else { PERMISSION_CHECK };
         let again = if rooms.settling() { again.min(SETTLING) } else { again };
+        let again = if bars.away.is_empty() { again } else { again.min(BAR_CHECK) };
         shift.wait(checkpoint, Some(Instant::now() + again));
     }
 }
 
 impl Reader {
-    fn scan(&mut self) {
+    fn scan(&mut self, seat: Option<Seat>) {
         let running = running();
         let mut found: Vec<Kept> = Vec::new();
         for app in &running {
             for (index, item) in extras(app.processIdentifier()).unwrap_or_default().into_iter().enumerate() {
-                if let Some(kept) = self.keep(app, index, &item) {
+                if let Some(kept) = self.keep(app, index, &item, seat) {
                     found.push(kept);
                 }
             }
@@ -201,11 +234,11 @@ impl Reader {
         !self.scanned.is_empty()
     }
 
-    fn keep(&mut self, app: &NSRunningApplication, index: usize, item: &Element) -> Option<Kept> {
+    fn keep(&mut self, app: &NSRunningApplication, index: usize, item: &Element, seat: Option<Seat>) -> Option<Kept> {
         let bundle = bundle(app);
         let app_name = app.localizedName().map(|name| name.to_string()).unwrap_or_default();
         let name = item.text("AXIdentifier");
-        let (key, label, icon) = if bundle == AGENT {
+        let (key, label, icon) = if from_macos(&bundle, &name) {
             let label = item.text("AXDescription");
             let label = label.split(',').next().unwrap_or_default().trim().to_owned();
             (name.clone(), label, ExtraIcon::System(system(&name)))
@@ -225,6 +258,7 @@ impl Reader {
             pid: app.processIdentifier(),
             icon,
             charge: None,
+            stays: seat.zip(moves::middle(item)).is_some_and(|(seat, middle)| seat.keeps(middle)),
             menu,
             entries: Vec::new(),
             handles: HashMap::new(),
@@ -240,6 +274,8 @@ impl Reader {
 
     fn refresh_own(&mut self) {
         self.kept.iter_mut().filter(|kept| matches!(kept.icon, ExtraIcon::System(_))).for_each(Kept::read);
+        // One that was dragged away by hand is hidden now, and belongs in the menu.
+        self.kept.iter_mut().filter(|kept| kept.stays).for_each(|kept| kept.stays = find(&kept.key).is_some());
     }
 
     /// Whether an app has started that may have put an icon up. To find out, all the icons have to come back for a
@@ -264,6 +300,7 @@ impl Reader {
                 name: kept.name(),
                 icon: kept.icon.clone(),
                 charge: kept.charge,
+                stays: kept.stays,
                 entries: kept.entries.clone(),
             })
             .collect();
@@ -369,6 +406,11 @@ fn collect(element: &Element, deepest: usize, items: &mut Vec<Element>) {
     }
 }
 
+/// Whether an icon with this identifier in this app's part of the menu bar is one of macOS's own.
+fn from_macos(bundle: &str, identifier: &str) -> bool {
+    bundle == AGENT || (bundle == CONTROL_CENTER && identifier.starts_with(ITS_ICONS))
+}
+
 fn key(bundle: &str, app: &str, index: usize) -> String {
     format!("{}#{index}", if bundle.is_empty() { app } else { bundle })
 }
@@ -387,12 +429,11 @@ fn system(identifier: &str) -> SystemExtra {
 }
 
 /// The icon with this key, looked up afresh: one that has been hidden comes back as a new element.
-fn find(wanted: &str) -> Option<Element> {
+pub(super) fn find(wanted: &str) -> Option<Element> {
     running().iter().find_map(|app| {
         let bundle = bundle(app);
-        let theirs = if bundle == AGENT {
-            wanted.starts_with(ITS_ICONS)
-        } else {
+        let by_name = from_macos(&bundle, wanted) && wanted.starts_with(ITS_ICONS);
+        let theirs = by_name || {
             let name = app.localizedName().map(|name| name.to_string()).unwrap_or_default();
             wanted.rsplit_once('#').is_some_and(|(owner, _)| owner == if bundle.is_empty() { &name } else { &bundle })
         };
@@ -401,7 +442,7 @@ fn find(wanted: &str) -> Option<Element> {
         }
         let mut items = extras(app.processIdentifier())?.into_iter().enumerate();
         items
-            .find(|(index, item)| match bundle == AGENT {
+            .find(|(index, item)| match by_name {
                 true => item.text("AXIdentifier") == wanted,
                 false => wanted.ends_with(&format!("#{index}")),
             })
@@ -441,16 +482,69 @@ fn windows() -> Vec<Retained<NSDictionary>> {
     windows.map(|windows| windows.to_vec()).unwrap_or_default()
 }
 
-/// The window macOS draws a display's menu bar in, for the display with this left edge and width.
-pub(super) fn menu_bar_window((left, width): (f64, f64)) -> Option<u32> {
+/// Which displays have no menu bar for now, as in a full-screen app or while it hides itself.
+#[derive(Default)]
+struct Bars {
+    /// A macOS that draws its menu bars in some other way would never seem to have one.
+    seen: bool,
+    away: Vec<u32>,
+}
+
+impl Bars {
+    /// The displays without one, when they're others than before.
+    fn look(&mut self) -> Option<Vec<u32>> {
+        let bars = menu_bars();
+        self.hear(displays_with_ids().map(|(id, display)| (id, bars.iter().any(|bar| bar.is_on(display)))).collect())
+    }
+
+    fn hear(&mut self, displays: Vec<(u32, bool)>) -> Option<Vec<u32>> {
+        self.seen |= displays.iter().any(|(_, has)| *has);
+        let away: Vec<u32> = displays.into_iter().filter(|(_, has)| self.seen && !has).map(|(id, _)| id).collect();
+        (away != self.away).then(|| {
+            self.away.clone_from(&away);
+            away
+        })
+    }
+}
+
+/// A window macOS draws a display's menu bar in.
+struct BarWindow {
+    number: u32,
+    left: f64,
+    top: f64,
+    width: f64,
+}
+
+impl BarWindow {
+    fn is_on(&self, display: CGRect) -> bool {
+        let top = display.origin.y;
+        self.left == display.origin.x
+            && self.width == display.size.width
+            && (top - LOWEST_TOP..=top + LOWEST_TOP).contains(&self.top)
+    }
+}
+
+fn menu_bars() -> Vec<BarWindow> {
     let bounds = NSString::from_str("kCGWindowBounds");
     let bounds: &AnyObject = &bounds;
-    let it = |window: &Retained<NSDictionary>| {
-        let place = window.objectForKey(bounds).and_then(|place| place.downcast::<NSDictionary>().ok());
-        number(window, "kCGWindowLayer") == Some(MENU_BAR_LAYER)
-            && place.is_some_and(|place| number(&place, "X") == Some(left) && number(&place, "Width") == Some(width))
+    let bar = |window: &Retained<NSDictionary>| {
+        if number(window, "kCGWindowLayer") != Some(MENU_BAR_LAYER) {
+            return None;
+        }
+        let place = window.objectForKey(bounds)?.downcast::<NSDictionary>().ok()?;
+        Some(BarWindow {
+            number: number(window, "kCGWindowNumber")? as u32,
+            left: number(&place, "X")?,
+            top: number(&place, "Y")?,
+            width: number(&place, "Width")?,
+        })
     };
-    windows().iter().find(|window| it(window)).and_then(|window| number(window, "kCGWindowNumber")).map(|id| id as u32)
+    windows().iter().filter_map(bar).collect()
+}
+
+/// The window of the menu bar on the display with this left edge and width.
+pub(super) fn menu_bar_window((left, width): (f64, f64)) -> Option<u32> {
+    menu_bars().iter().find(|bar| bar.left == left && bar.width == width).map(|bar| bar.number)
 }
 
 /// The windows floating over the ordinary ones, other than notchbase's.
@@ -492,6 +586,24 @@ mod tests {
     }
 
     #[test]
+    fn a_display_without_a_menu_bar_is_told_once() {
+        let mut bars = Bars::default();
+        assert_eq!(bars.hear(vec![(1, false), (2, false)]), None, "none ever seen, so there's no telling");
+        assert_eq!(bars.hear(vec![(1, true), (2, true)]), None);
+        assert_eq!(bars.hear(vec![(1, false), (2, true)]), Some(vec![1]), "a full-screen app on the first");
+        assert_eq!(bars.hear(vec![(1, false), (2, true)]), None);
+        assert_eq!(bars.hear(vec![(1, true), (2, true)]), Some(Vec::new()), "and back");
+    }
+
+    #[test]
+    fn macos_icons_are_known_before_macos_27_too() {
+        assert!(from_macos(AGENT, "com.apple.menuextra.wifi"));
+        assert!(from_macos(CONTROL_CENTER, "com.apple.menuextra.wifi"));
+        assert!(!from_macos(CONTROL_CENTER, ""), "something else it shows there");
+        assert!(!from_macos("com.lujjjh.LinearMouse", "com.apple.menuextra.wifi"));
+    }
+
+    #[test]
     fn keys_tell_an_apps_icons_apart() {
         assert_eq!(key("com.lujjjh.LinearMouse", "LinearMouse", 0), "com.lujjjh.LinearMouse#0");
         assert_ne!(key("a", "A", 0), key("a", "A", 1));
@@ -504,7 +616,7 @@ mod tests {
         assert!(trusted(), "needs Accessibility");
         let mut reader = Reader::default();
         let start = Instant::now();
-        reader.scan();
+        reader.scan(None);
         eprintln!("scanned in {:?}", start.elapsed());
         for kept in &reader.kept {
             eprintln!("{} ({}) {:?}", kept.name(), kept.key, system(&kept.key));

@@ -3,7 +3,7 @@
 use crate::platform::BarSeat;
 use crate::poll::{Shift, Wake};
 
-use super::{Desk, Room};
+use super::{Desk, Room, Seat};
 
 pub const SUPPORTED: bool = false;
 
@@ -23,6 +23,16 @@ impl BarItems {
     pub fn settle(&mut self) {}
 
     pub fn reveal(&mut self) {}
+
+    pub fn widen(&mut self) {}
+
+    pub fn narrow(&mut self) {}
+
+    pub fn remember_places(&mut self) {}
+
+    pub fn place(&self) -> Option<Seat> {
+        None
+    }
 
     pub fn cover(&mut self, _: bool) {}
 

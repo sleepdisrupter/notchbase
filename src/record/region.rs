@@ -16,7 +16,7 @@ impl Display {
     pub fn of(monitor: &MonitorHandle) -> Self {
         let (position, size) = (monitor.position(), monitor.size());
         Self {
-            id: native_id(monitor),
+            id: crate::platform::display_id(monitor),
             origin: [position.x, position.y],
             size: [size.width, size.height],
             scale: monitor.scale_factor(),
@@ -56,17 +56,6 @@ impl Region {
     pub fn desktop_origin(&self) -> [i32; 2] {
         [0, 1].map(|axis| self.display.origin[axis] + self.origin[axis] as i32)
     }
-}
-
-#[cfg(target_os = "macos")]
-fn native_id(monitor: &MonitorHandle) -> u32 {
-    use winit::platform::macos::MonitorHandleExtMacOS as _;
-    monitor.native_id()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn native_id(_monitor: &MonitorHandle) -> u32 {
-    0
 }
 
 #[cfg(test)]

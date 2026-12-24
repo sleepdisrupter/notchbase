@@ -49,6 +49,7 @@ const LIVE_FROM: f32 = 0.5;
 const LOOK_AGAIN: &str = "Look for new icons";
 const READING: (&str, &str) = ("Reading your menu bar", "Its icons move in here in a moment");
 const NOTHING: (&str, &str) = ("No menu bar icons", "The ones apps add show up here");
+const ALL_STAY: (&str, &str) = ("All icons are in the menu bar", "Choose which in Settings, under Notch");
 const ACCESS: &str = "Allow Accessibility";
 const ACCESS_DETAIL: [&str; 2] = ["It lets notchbase read the icons' menus.", "Until then they stay where they are."];
 const ALLOW: &str = "Allow";
@@ -85,7 +86,7 @@ struct Row<'a> {
 
 /// The state of a page with something to list instead of a word about why it can't.
 fn lists(view: &MenuBarView) -> bool {
-    view.allowed && view.ready && !view.extras.is_empty()
+    view.allowed && view.ready && view.hidden().next().is_some()
 }
 
 impl MenuBarPage {
@@ -121,7 +122,7 @@ impl MenuBarPage {
             return ACCESS_H;
         }
         let foot = if self.looks_again(view) { FOOT_H } else { 0.0 };
-        foot + if lists(view) { view.extras.len() as f32 * EXTRA_H } else { EMPTY_H }
+        foot + if lists(view) { view.hidden().count() as f32 * EXTRA_H } else { EMPTY_H }
     }
 
     pub fn is_animating(&self) -> bool {
@@ -217,7 +218,7 @@ impl MenuBarPage {
         if lists(view) {
             let margin = if self.pages.is_empty() { PAD } else { MENU_PAD };
             self.list = Some(ctx.rect.expand2(vec2(margin, 0.0)));
-            for extra in &view.extras {
+            for extra in view.hidden() {
                 if self.extra(ctx, top, extra, live) {
                     self.side.close();
                     actions.push(Action::OpenMenuExtra(extra.key.clone()));
@@ -225,7 +226,12 @@ impl MenuBarPage {
                 top += EXTRA_H;
             }
         } else {
-            words(ctx, top, if view.ready { NOTHING } else { READING });
+            let said = match (view.ready, view.extras.is_empty()) {
+                (false, _) => READING,
+                (true, true) => NOTHING,
+                (true, false) => ALL_STAY,
+            };
+            words(ctx, top, said);
             top += EMPTY_H;
         }
         if self.looks_again(view) {
@@ -388,7 +394,7 @@ pub(crate) mod sample {
     }
 
     fn extra(id: u64, name: &str, icon: ExtraIcon, entries: Vec<MenuEntry>) -> MenuExtra {
-        MenuExtra { id, key: format!("key-{id}"), name: name.into(), icon, charge: None, entries }
+        MenuExtra { id, key: format!("key-{id}"), name: name.into(), icon, charge: None, stays: false, entries }
     }
 
     pub(crate) fn view() -> MenuBarView {
@@ -424,6 +430,7 @@ pub(crate) mod sample {
             on: true,
             allowed: true,
             ready: true,
+            moves: Vec::new(),
             extras: vec![
                 extra(2, "Karabiner-Elements", ExtraIcon::App(None), keys),
                 extra(MOUSE, "LinearMouse", ExtraIcon::App(None), mouse),
@@ -529,6 +536,18 @@ mod tests {
     fn an_icon_without_a_menu_opens_its_own_popup() {
         let (mut harness, mut page) = started();
         assert_eq!(click(&mut harness, &mut page, extra(4)), [Action::OpenMenuExtra("key-4".into())]);
+    }
+
+    #[test]
+    fn an_icon_that_stays_in_the_menu_bar_isnt_listed() {
+        let (mut harness, page, mut view) = (Harness::new(), &mut MenuBarPage::default(), view());
+        let all = page.height(&view);
+        view.extras[1].stays = true;
+        harness.frame(Vec::new(), |ctx| page.ui(ctx, &view));
+        assert!(!harness.drawn(extra(MOUSE)) && harness.drawn(extra(2)));
+        assert_eq!(page.height(&view), all - EXTRA_H);
+        view.extras.iter_mut().for_each(|extra| extra.stays = true);
+        assert!(page.height(&view) > 0.0 && !lists(&view), "with all of them there, it says so");
     }
 
     #[test]

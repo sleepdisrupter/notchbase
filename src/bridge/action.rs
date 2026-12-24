@@ -110,4 +110,6 @@ pub enum Action {
     /// Read the menu bar again, for an icon an app has added since.
     LookAtMenuBar,
     AllowMenuBar,
+    /// Leave these menu bar icons in the menu bar, or hide them, by their keys.
+    KeepMenuExtras(Vec<String>, bool),
 }

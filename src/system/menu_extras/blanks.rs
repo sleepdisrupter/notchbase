@@ -210,6 +210,22 @@ mod tests {
     }
 
     #[test]
+    fn icons_that_stay_leave_less_room_and_the_blanks_still_fit() {
+        for taken in [260.0, 300.0, 350.0, 400.0, 450.0] {
+            let rooms = [room(1920.0, 612.0), room(1080.0, 436.0)];
+            let all = widths(&rooms, taken, &[]);
+            for room in &rooms {
+                let first = all.iter().copied().find(|width| *width <= room.width / 2.0).expect("a blank");
+                assert!(still_fits(first, room.width - room.menus - taken), "{all:?} on {room:?} with {taken}");
+            }
+            let all = widths(&[notched()], taken, &[]);
+            assert!(NOTCH_FITS.contains(&(645.5 - taken - all[0])), "{all:?} with {taken}");
+            assert_eq!(all[1], 725.0, "the one that's dropped");
+        }
+        assert!(widths(&[room(1080.0, 436.0)], 620.0, &[]).is_empty(), "no room left, so nothing is hidden");
+    }
+
+    #[test]
     fn no_blank_gets_in_the_way_on_another_display() {
         let rooms = [room(1920.0, 500.0), room(1920.0, 900.0), room(2560.0, 700.0)];
         let all = widths(&rooms, TAKEN, &[]);

@@ -158,7 +158,9 @@ pub struct Notch {
     locked: bool,
     /// Mission Control or App Exposé is showing: the notch stays closed and lets the pointer through to it.
     in_mission_control: bool,
-    /// 1 while it's there to see. In the menu bar it goes along with the bar when Mission Control comes.
+    /// The menu bar it sits in is away, as in a full-screen app, so its button is too.
+    bar_away: bool,
+    /// 1 while it's there to see. In the menu bar it goes along with the bar.
     presence: Spring,
     unlocked_at: Option<Instant>,
     lock_leaving: Option<live::lock::Leaving>,
@@ -270,6 +272,7 @@ impl Notch {
             menu_edge: None,
             locked: false,
             in_mission_control: false,
+            bar_away: false,
             presence: Spring::new(1.0, ATTRACT, UNIT_PRECISION),
             unlocked_at: None,
             lock_leaving: None,
@@ -296,7 +299,7 @@ impl Notch {
         if self.preview.is_some() {
             return false;
         }
-        let cursor = cursor.filter(|_| !self.locked && !self.in_mission_control);
+        let cursor = cursor.filter(|_| !self.locked && !self.in_mission_control && !self.left_with_the_bar());
         self.hold_hovered_notice(now, cursor);
         let expired = self.expire_activity(now) | self.expire_music(now) | self.expire_strip(now) | self.lock_tick(now);
         let calm = cursor.filter(|_| !self.shies());
@@ -310,7 +313,7 @@ impl Notch {
     }
 
     pub fn wants_input(&self, cursor: Pos2) -> bool {
-        if self.locked || self.in_mission_control {
+        if self.locked || self.in_mission_control || self.left_with_the_bar() {
             return false;
         }
         (self.mode != Mode::Idle && self.input_zone().contains(cursor))
@@ -387,7 +390,7 @@ impl Notch {
             return;
         }
         self.in_mission_control = showing;
-        self.follow_mission_control();
+        self.follow_the_bar();
         self.hover_armed = false;
         if showing {
             self.pinned = false;
@@ -395,6 +398,19 @@ impl Notch {
                 self.collapse();
             }
         }
+    }
+
+    /// The menu bar on its display went or came back. What pops up shows either way, and an open panel stays.
+    pub fn set_bar_away(&mut self, away: bool) {
+        if self.preview.is_none() && self.bar_away != away {
+            self.bar_away = away;
+            self.follow_the_bar();
+        }
+    }
+
+    /// Whether its button is gone along with the menu bar.
+    pub(in crate::notch) fn left_with_the_bar(&self) -> bool {
+        self.bar.is_some() && self.bar_away && self.mode == Mode::Idle
     }
 
     pub fn collapse(&mut self) {
@@ -441,7 +457,7 @@ impl Notch {
     }
 
     pub fn drop_catch_zone(&self) -> Rect {
-        self.catch_zone()
+        if self.left_with_the_bar() { Rect::NOTHING } else { self.catch_zone() }
     }
 
     pub fn open_page(&mut self, page: Page) {

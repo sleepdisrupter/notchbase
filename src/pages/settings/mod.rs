@@ -6,6 +6,7 @@ mod assistant;
 mod catalog;
 mod dock;
 mod editing;
+mod extras;
 mod find;
 mod group;
 mod home;
@@ -185,6 +186,11 @@ impl SettingsPage {
 
     pub fn show_dock(&mut self) {
         self.go(View::Group(Group::Dock));
+    }
+
+    #[cfg(test)]
+    pub fn show_notch(&mut self) {
+        self.go(View::Group(Group::Notch));
     }
 
     pub fn show_tools(&mut self) {

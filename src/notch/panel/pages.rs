@@ -186,6 +186,11 @@ impl Pages {
         self.settings.show_dock();
     }
 
+    #[cfg(test)]
+    pub(in crate::notch) fn show_notch_settings(&mut self) {
+        self.settings.show_notch();
+    }
+
     pub(in crate::notch) fn search_settings(&mut self, query: &str) {
         self.settings.search_for(query);
     }

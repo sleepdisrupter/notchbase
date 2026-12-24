@@ -26,7 +26,6 @@ pub(super) enum NotchRow {
     LockScreen,
     #[cfg_attr(not(any(target_os = "macos", test)), expect(dead_code))]
     Haptics,
-    #[cfg_attr(not(any(target_os = "macos", test)), expect(dead_code))]
     MenuBar,
     Layouts,
 }

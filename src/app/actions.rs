@@ -115,6 +115,7 @@ impl App {
             Action::OpenMenuExtra(key) => self.open_menu_extra(key),
             Action::LookAtMenuBar => self.look_at_menu_bar(),
             Action::AllowMenuBar => self.allow_menu_bar(),
+            Action::KeepMenuExtras(keys, stay) => self.keep_menu_extras(&keys, stay),
         }
     }
 }

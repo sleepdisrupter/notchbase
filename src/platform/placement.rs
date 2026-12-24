@@ -23,6 +23,18 @@ pub struct Placement {
     pub bar: Option<BarSeat>,
 }
 
+/// The id macOS knows the display by. Elsewhere nothing goes by it.
+#[cfg(target_os = "macos")]
+pub fn display_id(monitor: &MonitorHandle) -> u32 {
+    use winit::platform::macos::MonitorHandleExtMacOS as _;
+    monitor.native_id()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn display_id(_monitor: &MonitorHandle) -> u32 {
+    0
+}
+
 /// Room kept between the menu bar item's right end and the window's, for the open panel's shadow.
 pub const BAR_ROOM: f32 = 36.0;
 

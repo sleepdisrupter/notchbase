@@ -17,6 +17,9 @@ use super::preview::previewing;
 
 /// How long the icons take to be back in the menu bar, and in what their apps say about it.
 const COMES_BACK: Duration = Duration::from_millis(900);
+/// How long a start waits for macOS to place notchbase's own item, which tells the icons that stay from the rest.
+const PLACED_IN: Duration = Duration::from_secs(3);
+const NOT_MOVED: &str = "Couldn't move a menu bar icon. There may be no room for it";
 const NOT_SAVED: &str = "Couldn't save the menu bar setting";
 
 pub(super) fn wanted(config: &Config) -> bool {
@@ -36,6 +39,12 @@ struct Running {
     watching: bool,
     /// An app has started that may have an icon. The look for it waits until nobody is looking at the menu.
     newcomers: bool,
+    started: Instant,
+    /// The icon that's being moved past notchbase's own, and whether it's to stay.
+    moving: Option<(String, bool)>,
+    not_moved: bool,
+    /// Displays whose menu bar is away, by their ids.
+    away: Vec<u32>,
 }
 
 /// Where the other icons are, and what happens once they've had time to come back.
@@ -100,13 +109,17 @@ impl App {
             self.redraw_notch();
         }
         let watching = self.visible_page() == Some(Page::MenuBar);
+        let locked = self.screen_locked();
+        let there = !self.in_mission_control() && !locked;
         let Some(bar) = &mut self.menu_bar.running else { return };
         if watching != bar.watching {
             bar.watching = watching;
-            bar.extras.ask(Request::Watch(watching));
+            bar.extras.ask(Request::Watch(watching), bar.items.place());
         }
         let seat = bar.items.seat();
         if seat.is_some() && seat != bar.seat {
+            // Whatever was read before couldn't tell which icons stay.
+            bar.newcomers |= bar.seat.is_none() && self.panel.menu_bar.ready;
             bar.seat = seat;
             bar.items.settle();
             self.rearrange = true;
@@ -121,12 +134,31 @@ impl App {
             let view = &mut self.panel.menu_bar;
             match report {
                 Report::Allowed(allowed) => *view = MenuBarView { on: true, allowed, ..MenuBarView::default() },
-                Report::Extras(extras) => view.extras = extras,
+                Report::Extras(extras) => {
+                    view.extras = extras;
+                    // Moved by hand meanwhile, or gone.
+                    let MenuBarView { extras, moves, .. } = view;
+                    moves.retain(|(key, stay)| extras.iter().any(|extra| extra.key == *key && extra.stays != *stay));
+                }
                 Report::Scanned => view.ready = true,
                 Report::Failed(message) => failed = Some(message),
                 Report::Rooms(rooms) => bar.items.fit(rooms),
                 Report::Newcomers => bar.newcomers = true,
+                Report::BarsAway(away) => bar.away = away,
                 Report::Closed => {}
+                Report::Moved(moved) => {
+                    if moved {
+                        bar.items.remember_places();
+                    }
+                    bar.not_moved |= !moved;
+                    if let Some(done) = bar.moving.take() {
+                        view.moves.retain(|asked| *asked != done);
+                    }
+                    // Unless a popup was asked for meanwhile, which goes first.
+                    if bar.icons == Icons::Out {
+                        bar.move_next(&view.moves, now);
+                    }
+                }
             }
         }
         if bar.newcomers && !watching && bar.icons == Icons::Hidden {
@@ -134,12 +166,26 @@ impl App {
             bar.icons.bring_back(now, Request::Scan);
             bar.show_icons();
         }
-        if let Some(request) = bar.icons.due(now) {
-            bar.extras.ask(request);
+        let settled = bar.icons == Icons::Hidden && there && self.notches.all_collapsed();
+        if settled && !self.panel.menu_bar.moves.is_empty() && bar.items.place().is_some() {
+            bar.items.widen();
+            bar.move_next(&self.panel.menu_bar.moves, now + COMES_BACK);
+            bar.show_icons();
         }
-        let there = !self.in_mission_control() && !self.screen_locked();
+        let placed = bar.seat.is_some() || now.duration_since(bar.started) > PLACED_IN;
+        if let Some(request) = placed.then(|| bar.icons.due(now)).flatten() {
+            bar.extras.ask(request, bar.items.place());
+        }
+        if bar.not_moved && bar.icons == Icons::Hidden {
+            bar.not_moved = false;
+            failed = Some(NOT_MOVED);
+        }
         if let Some(bar) = &mut self.menu_bar.running {
             bar.items.cover(there);
+            // The lock screen has no menu bar, and what shows there shows without one.
+            if !locked {
+                self.notches.windows_mut().for_each(|(_, nw)| nw.follow_bars(&bar.away));
+            }
         }
         if heard {
             self.redraw_notch();
@@ -154,7 +200,18 @@ impl App {
         let mut items = BarItems::new(wake.clone())?;
         items.set_width(crate::notch::BAR_IDLE_W);
         let extras = MenuExtras::start(wake);
-        Some(Running { extras, items, icons: Icons::Out, seat: None, watching: false, newcomers: false })
+        Some(Running {
+            extras,
+            items,
+            icons: Icons::Out,
+            seat: None,
+            watching: false,
+            newcomers: false,
+            started: Instant::now(),
+            moving: None,
+            not_moved: false,
+            away: Vec::new(),
+        })
     }
 
     pub(super) fn set_menu_bar(&mut self, on: bool) {
@@ -175,7 +232,7 @@ impl App {
     pub(super) fn press_menu_entry(&mut self, id: u64) {
         self.step_back_for_a_menu();
         if let Some(bar) = &self.menu_bar.running {
-            bar.extras.ask(Request::Press(id));
+            bar.extras.ask(Request::Press(id), bar.items.place());
         }
     }
 
@@ -186,6 +243,11 @@ impl App {
 
     pub(super) fn look_at_menu_bar(&mut self) {
         self.bring_icons_back(Request::Scan);
+    }
+
+    pub(super) fn keep_menu_extras(&mut self, keys: &[String], stay: bool) {
+        keys.iter().for_each(|key| self.panel.menu_bar.ask_to_keep(key, stay));
+        self.redraw_notch();
     }
 
     fn bring_icons_back(&mut self, then: Request) {
@@ -205,6 +267,18 @@ impl App {
 }
 
 impl Running {
+    /// Moves the first of these icons, or reads them all again once there's none left.
+    fn move_next(&mut self, moves: &[(String, bool)], at: Instant) {
+        self.moving = moves.first().cloned();
+        self.icons = match self.moving.clone() {
+            Some((key, stay)) => Icons::ComingBack { at, then: Request::Move { key, stay } },
+            None => {
+                self.items.narrow();
+                Icons::ComingBack { at: at + COMES_BACK, then: Request::Scan }
+            }
+        };
+    }
+
     fn show_icons(&mut self) {
         if self.icons == Icons::Hidden { self.items.hide() } else { self.items.reveal() }
     }

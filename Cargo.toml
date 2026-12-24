@@ -30,7 +30,7 @@ windows-sys = "0.61"
 
 [package]
 name = "notchbase"
-version = "0.38.2"
+version = "0.39.0"
 edition.workspace = true
 description = "A fluid notch for macOS and Windows that actually does things"
 license.workspace = true
@@ -201,8 +201,12 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 ] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
+    "libc",
     "CGEvent",
     "CGEventTypes",
+    "CGEventSource",
+    "CGRemoteOperation",
+    "CGError",
     "CGBitmapContext",
     "CGColor",
     "CGColorSpace",

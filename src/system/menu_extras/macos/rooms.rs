@@ -59,6 +59,11 @@ impl Rooms {
 }
 
 impl Rooms {
+    /// Looks more often for a while, as when another app has come to the front.
+    pub(super) fn expect_changes(&mut self) {
+        self.came = Some(Instant::now());
+    }
+
     pub(super) fn settling(&self) -> bool {
         self.came.is_some_and(|at| at.elapsed() <= SETTLES)
     }
@@ -95,12 +100,16 @@ fn menus(pid: i32) -> Option<f64> {
     (end > start).then_some(MARGIN + end - start)
 }
 
-fn displays() -> Vec<CGRect> {
+pub(super) fn displays() -> Vec<CGRect> {
+    displays_with_ids().map(|(_, bounds)| bounds).collect()
+}
+
+pub(super) fn displays_with_ids() -> impl Iterator<Item = (u32, CGRect)> {
     let (mut ids, mut count) = ([0; MOST_DISPLAYS], 0);
     if unsafe { CGGetActiveDisplayList(MOST_DISPLAYS as u32, ids.as_mut_ptr(), &mut count) } != 0 {
-        return Vec::new();
+        count = 0;
     }
-    ids.iter().take(count as usize).map(|id| unsafe { CGDisplayBounds(*id) }).collect()
+    ids.into_iter().take(count as usize).map(|id| (id, unsafe { CGDisplayBounds(id) }))
 }
 
 #[cfg(test)]

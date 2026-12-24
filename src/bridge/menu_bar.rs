@@ -12,6 +12,28 @@ pub struct MenuBarView {
     /// The menu bar has been read at least once.
     pub ready: bool,
     pub extras: Vec<MenuExtra>,
+    /// Icons that are to stay in the menu bar or be hidden from now on, by their keys. They move once Settings is
+    /// closed.
+    pub moves: Vec<(String, bool)>,
+}
+
+impl MenuBarView {
+    /// The icons that are hidden, so notchbase's menu lists them.
+    pub fn hidden(&self) -> impl Iterator<Item = &MenuExtra> {
+        self.extras.iter().filter(|extra| !extra.stays)
+    }
+
+    /// Where the icon will be once everything has moved.
+    pub fn will_stay(&self, extra: &MenuExtra) -> bool {
+        self.moves.iter().find(|(key, _)| *key == extra.key).map_or(extra.stays, |(_, stay)| *stay)
+    }
+
+    pub fn ask_to_keep(&mut self, key: &str, stay: bool) {
+        self.moves.retain(|(asked, _)| asked != key);
+        if self.extras.iter().any(|extra| extra.key == key && extra.stays != stay) {
+            self.moves.push((key.to_owned(), stay));
+        }
+    }
 }
 
 /// One menu bar icon.
@@ -23,6 +45,8 @@ pub struct MenuExtra {
     pub icon: ExtraIcon,
     /// Shown right after the name.
     pub charge: Option<Charge>,
+    /// It stays in the menu bar, right of notchbase, instead of being hidden.
+    pub stays: bool,
     /// Its menu. Empty for one that can only open a popup of its own.
     pub entries: Vec<MenuEntry>,
 }

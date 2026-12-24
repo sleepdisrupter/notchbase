@@ -233,6 +233,11 @@ impl NotchWindow {
         }
     }
 
+    /// Follows the menu bar it may sit in, which is away on these displays.
+    pub(in crate::app) fn follow_bars(&mut self, away: &[u32]) {
+        self.notch.set_bar_away(away.contains(&platform::display_id(&self.placement.monitor)));
+    }
+
     pub(in crate::app) fn spent(&self) -> bool {
         self.spent
     }

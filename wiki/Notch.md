@@ -43,6 +43,8 @@ With `notch.menu_bar` on (**Settings › Notch › Menu bar mode**, macOS only),
 - **Menu.** The panel opens on the [Menu Bar page](Pages.md#menu-bar-pagesmenu_bar), 240 points wide. It begins with a row for each thing going on, with its controls. A download keeps its card at the foot of the panel. Below are the other apps' icons, the pages, Find and Settings.
 - **Pages.** A page opened from the menu is 352 points wide. In place of the tabs it has its title, which leads back to the menu, and a gear.
 - **Displays.** Every display with a menu bar gets the item, whatever `displays.all` says, since the icons are gone from all of them. A display with a hardware notch is the exception: it keeps the ordinary notch, with the Menu Bar page in its panel. A display without a menu bar, as the others are with "Displays have separate Spaces" off, keeps its island if `displays.all` is on (`platform::placement::spot`).
+- **Icons that stay.** **Settings › Notch › Keep in the menu bar** has a switch per icon, and one for all of macOS's own. One that stays is the real icon, right of notchbase's button, and leaves the menu. The icons move once the panel is closed (`MenuBarView::moves`). See [Platform: macOS](Platform-macOS.md#menu-bar-mode-systemmenu_extras).
+- **Full screen.** Where a full-screen app hides the menu bar, the button goes with it and takes no clicks or files. It comes back with the menu bar, as when the pointer pushes against the top. Popups still show, and a shortcut still opens the panel (`Notch::set_bar_away`).
 - **Mission Control.** The button fades out while Mission Control or App Exposé shows, and popups with it. The island and the notch stay.
 - **Files.** Dragging files onto the item opens the same [drop zone](#drop-zone).
 

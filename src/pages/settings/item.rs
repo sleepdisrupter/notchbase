@@ -7,6 +7,7 @@ use super::assistant::{self, AssistantRow};
 use super::catalog::{self, ToolsRow};
 use super::dock::DockRow;
 use super::editing::Editing;
+use super::extras::ExtraRow;
 use super::find::FindRow;
 use super::notch::NotchRow;
 use super::rows::{Row, nav_row};
@@ -24,6 +25,7 @@ const PERMISSIONS_DETAIL: &str = "Choose what the notch can use";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Item {
     Notch(NotchRow),
+    Extra(ExtraRow),
     Find(FindRow),
     Assistant(AssistantRow),
     Dock(DockRow),
@@ -53,6 +55,7 @@ impl Item {
     pub(super) fn said(&self, data: &PanelData) -> Option<Said> {
         let said = match self {
             Item::Notch(row) => row.said(data),
+            Item::Extra(row) => row.said(data.menu_bar)?,
             Item::Find(row) => row.said(data.find),
             Item::Assistant(row) => row.said(data),
             Item::Dock(row) => row.said(data.dock),
@@ -88,6 +91,7 @@ impl Item {
     ) -> Option<Went> {
         let action = match self {
             Item::Notch(row) => row.paint(ctx, rect, data, live),
+            Item::Extra(row) => row.paint(ctx, rect, data.menu_bar, live),
             Item::Find(row) => row.paint(ctx, rect, data.find, live),
             Item::Assistant(row) => row.paint(ctx, rect, data, live),
             Item::Dock(row) => row.paint(ctx, rect, data.dock, live),

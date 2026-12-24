@@ -202,6 +202,39 @@ fn it_goes_with_the_menu_bar_in_mission_control() {
 }
 
 #[test]
+fn its_button_goes_with_the_menu_bar_in_a_full_screen_app() {
+    let mut n = seated();
+    let at = in_bar(&n);
+    n.set_bar_away(true);
+    settle(&mut n);
+    assert!(near(n.presence.value, 0.0), "gone");
+    assert!(!n.wants_input(at), "clicks there are the app's");
+    assert!(!n.drop_catch_zone().contains(at), "and so are files");
+    n.show_volume(0.5, false);
+    settle(&mut n);
+    assert!(n.shows_activity() && near(n.presence.value, 1.0), "the volume still pops up");
+    n.collapse();
+    n.open_page(Page::Find);
+    settle(&mut n);
+    assert!(near(n.presence.value, 1.0), "and a shortcut still opens it");
+    n.collapse();
+    settle(&mut n);
+    assert!(near(n.presence.value, 0.0), "gone again after");
+    n.tick(Instant::now(), Some(at));
+    n.set_bar_away(false);
+    settle(&mut n);
+    assert!(near(n.presence.value, 1.0) && n.wants_input(at), "back with the menu bar");
+    n.set_bar_away(true);
+    settle(&mut n);
+    n.sit_in_bar(None);
+    assert!(near(n.presence.value, 1.0), "switched off meanwhile, the island is there");
+    let mut island = island();
+    island.set_bar_away(true);
+    settle(&mut island);
+    assert!(near(island.presence.value, 1.0), "an island isn't in it");
+}
+
+#[test]
 fn popups_are_as_big_as_what_they_say() {
     use crate::notch::activity::{ActivityKind, LANE_INSET};
     use notchbase_sdk::prelude::{Icon, Notice, Tone, badge, text};
@@ -276,7 +309,7 @@ fn goes_back_to_the_middle_when_switched_off() {
 #[test]
 #[ignore = "writes PNGs of menu bar mode to target/snapshots"]
 fn menu_bar_snapshots() {
-    let shots: [(&str, Preview, Option<Page>); 61] = [
+    let shots: [(&str, Preview, Option<Page>); 63] = [
         ("device", Preview::Device, None),
         ("message", Preview::Message, None),
         ("working", Preview::Working, None),
@@ -296,6 +329,8 @@ fn menu_bar_snapshots() {
         ("tools", Preview::Expanded, None),
         ("folded", Preview::Expanded, Some(Page::MenuBar)),
         ("menu", Preview::Expanded, Some(Page::MenuBar)),
+        ("keep", Preview::Settings, None),
+        ("all-stay", Preview::Expanded, Some(Page::MenuBar)),
         ("low-power", Preview::Expanded, Some(Page::MenuBar)),
         ("menu-in-a-notch", Preview::Expanded, Some(Page::MenuBar)),
         ("now", Preview::Expanded, Some(Page::MenuBar)),
@@ -396,7 +431,15 @@ fn shoot(name: &str, preview: Preview, page: Option<Page>) {
         n.combine_activities();
         n.snap();
     }
+    if name == "all-stay" {
+        rig.menu_bar.extras.iter_mut().for_each(|extra| extra.stays = true);
+    }
     match name {
+        "keep" => {
+            rig.menu_bar.extras[3].stays = true;
+            rig.menu_bar.ask_to_keep("key-3", true);
+            n.pages.show_notch_settings();
+        }
         "tool-settings" => n.pages.show_tool_settings(&rig.tools[2].id),
         "files" => {
             rig.shelf.add(vec!["README.md".into(), "Cargo.toml".into(), "CONTRIBUTING.md".into()]);
