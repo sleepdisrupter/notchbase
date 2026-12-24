@@ -6,7 +6,7 @@ use egui::{Id, Pos2, Rect, pos2, vec2};
 
 use notchbase_sdk::protocol::Icon;
 
-use crate::bridge::{Activity, ExtraIcon, Page, Tab, ToolSlot};
+use crate::bridge::{Activity, Charge, ExtraIcon, MenuEntry, Page, Tab, Tick, ToolSlot};
 use crate::notch::geometry::{BAR_IDLE_W, CANVAS};
 use crate::notch::preview::Preview;
 use crate::notch::{Mode, Notch};
@@ -276,7 +276,7 @@ fn goes_back_to_the_middle_when_switched_off() {
 #[test]
 #[ignore = "writes PNGs of menu bar mode to target/snapshots"]
 fn menu_bar_snapshots() {
-    let shots: [(&str, Preview, Option<Page>); 60] = [
+    let shots: [(&str, Preview, Option<Page>); 61] = [
         ("device", Preview::Device, None),
         ("message", Preview::Message, None),
         ("working", Preview::Working, None),
@@ -296,6 +296,7 @@ fn menu_bar_snapshots() {
         ("tools", Preview::Expanded, None),
         ("folded", Preview::Expanded, Some(Page::MenuBar)),
         ("menu", Preview::Expanded, Some(Page::MenuBar)),
+        ("low-power", Preview::Expanded, Some(Page::MenuBar)),
         ("menu-in-a-notch", Preview::Expanded, Some(Page::MenuBar)),
         ("now", Preview::Expanded, Some(Page::MenuBar)),
         ("copied", Preview::Copied, None),
@@ -375,6 +376,18 @@ fn shoot(name: &str, preview: Preview, page: Option<Page>) {
         let own_icon = |path: &str| crate::filedrag::icon(std::path::Path::new(path), 64).map(std::sync::Arc::new);
         for (extra, app) in rig.menu_bar.extras.iter_mut().zip(["Karabiner-Elements", "LinearMouse"]) {
             extra.icon = ExtraIcon::App(own_icon(&format!("/Applications/{app}.app")));
+        }
+    }
+    if name == "low-power" {
+        n.pages.menu_bar.open(&[sample::BATTERY]);
+        let battery = rig.menu_bar.extras.iter_mut().find(|extra| extra.id == sample::BATTERY).expect("a battery");
+        battery.charge = Some(Charge { percent: 18, charging: false, low_power: true });
+        for entry in &mut battery.entries {
+            match entry {
+                MenuEntry::Item(item) if item.id == 31 => item.title = "On battery".into(),
+                MenuEntry::Item(item) if item.id == 32 => item.ticked = Tick::Yes,
+                _ => {}
+            }
         }
     }
     if name == "now" {

@@ -21,8 +21,18 @@ pub struct MenuExtra {
     pub key: String,
     pub name: String,
     pub icon: ExtraIcon,
+    /// Shown right after the name.
+    pub charge: Option<Charge>,
     /// Its menu. Empty for one that can only open a popup of its own.
     pub entries: Vec<MenuEntry>,
+}
+
+/// How full the battery is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Charge {
+    pub percent: u8,
+    pub charging: bool,
+    pub low_power: bool,
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only a Mac has these icons"))]

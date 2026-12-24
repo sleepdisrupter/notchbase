@@ -19,7 +19,7 @@ use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
 use super::ax::Element;
 use super::own::{self, Deed};
 use super::rooms::Rooms;
-use crate::bridge::{ExtraIcon, MenuEntry, MenuExtra, SystemExtra};
+use crate::bridge::{Charge, ExtraIcon, MenuEntry, MenuExtra, SystemExtra};
 use crate::poll::{Observation, Shift};
 use crate::system::menu_extras::entries::{Raw, app_name, entries, id};
 use crate::system::menu_extras::{Desk, Report, Request};
@@ -62,6 +62,7 @@ struct Kept {
     app: String,
     pid: i32,
     icon: ExtraIcon,
+    charge: Option<Charge>,
     menu: Option<Element>,
     entries: Vec<MenuEntry>,
     handles: HashMap<u64, Handle>,
@@ -122,7 +123,14 @@ pub(in crate::system::menu_extras) fn work(shift: &Shift<Desk>) {
             }
             for request in desk.requests.take_all() {
                 match request {
-                    Request::Watch(on) => watching = on,
+                    Request::Watch(on) => {
+                        watching = on;
+                        // An app may take its time to answer, and the battery needn't wait for it.
+                        if on {
+                            reader.refresh_own();
+                            reader.tell(desk);
+                        }
+                    }
                     Request::Scan => {
                         reader.scan();
                         told_of_newcomers = false;
@@ -216,6 +224,7 @@ impl Reader {
             app: label,
             pid: app.processIdentifier(),
             icon,
+            charge: None,
             menu,
             entries: Vec::new(),
             handles: HashMap::new(),
@@ -227,6 +236,10 @@ impl Reader {
     fn refresh(&mut self, running: &[Retained<NSRunningApplication>]) {
         self.kept.retain(|kept| running.iter().any(|app| app.processIdentifier() == kept.pid));
         self.kept.iter_mut().for_each(Kept::read);
+    }
+
+    fn refresh_own(&mut self) {
+        self.kept.iter_mut().filter(|kept| matches!(kept.icon, ExtraIcon::System(_))).for_each(Kept::read);
     }
 
     /// Whether an app has started that may have put an icon up. To find out, all the icons have to come back for a
@@ -250,6 +263,7 @@ impl Reader {
                 key: kept.key.clone(),
                 name: kept.name(),
                 icon: kept.icon.clone(),
+                charge: kept.charge,
                 entries: kept.entries.clone(),
             })
             .collect();
@@ -273,6 +287,7 @@ impl Kept {
     fn read(&mut self) {
         if let ExtraIcon::System(icon) = self.icon {
             let mut handles = HashMap::new();
+            self.charge = own::charge(icon);
             self.entries = entries(self.id, own::menu(icon), &mut handles);
             self.handles = handles.into_iter().map(|(id, deed)| (id, Handle::Own(deed))).collect();
             return;

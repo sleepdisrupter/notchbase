@@ -14,9 +14,9 @@ use egui::{
 };
 
 use super::PageCtx;
-use crate::bridge::{Action, ExtraIcon, MenuBarView, MenuExtra, Page, SystemExtra, Tab};
+use crate::bridge::{Action, Charge, ExtraIcon, MenuBarView, MenuExtra, Page, SystemExtra, Tab};
 use crate::ui::buttons::{self, Button, Tone};
-use crate::ui::color::{self, label, secondary_label, tertiary_label, white};
+use crate::ui::color::{self, GREEN, YELLOW, label, secondary_label, tertiary_label, white};
 use crate::ui::element::style::glyph as icon_glyph;
 use crate::ui::glyph::{self, Glyph};
 use crate::ui::metrics::PAD;
@@ -39,6 +39,9 @@ const ICON_RADIUS: f32 = 5.0;
 pub(crate) const TEXT_LEFT: f32 = INSET + ICON + 10.0;
 const CHEVRON: f32 = 10.0;
 pub(crate) const TRAIL_GAP: f32 = 10.0;
+const VALUE_GAP: f32 = 6.0;
+const BOLT: f32 = 10.0;
+const LOW_POWER: &str = "Low Power";
 const BUTTON: Vec2 = vec2(96.0, 28.0);
 const LINE_OFFSET: f32 = 9.0;
 const LIVE_FROM: f32 = 0.5;
@@ -73,6 +76,7 @@ enum Picture<'a> {
 struct Row<'a> {
     id: Id,
     name: &'a str,
+    charge: Option<Charge>,
     picture: Picture<'a>,
     /// Has a menu to open beside it.
     opens: bool,
@@ -190,7 +194,7 @@ impl MenuBarPage {
 
     fn page(&mut self, ctx: &mut PageCtx<'_>, top: f32, (page, name, glyph): (Page, &str, Glyph), live: bool) {
         let id = Id::new(("notchbase.menu-bar.page", page));
-        let row = Row { id, name, picture: Picture::Glyph(glyph), opens: false, lit: false };
+        let row = Row { id, name, charge: None, picture: Picture::Glyph(glyph), opens: false, lit: false };
         let Some(response) = self.row(ctx, top, row, live) else { return };
         if response.hovered() {
             self.side.point_at(0, None, ctx.dt);
@@ -243,7 +247,7 @@ impl MenuBarPage {
         let id = Id::new(("notchbase.menu-bar.extra", extra.id));
         self.rows.push((extra.id, row_at(ctx, top)));
         let lit = self.side.is_open(extra.id);
-        let row = Row { id, name: &extra.name, picture: Picture::Extra(extra), opens, lit };
+        let row = Row { id, name: &extra.name, charge: extra.charge, picture: Picture::Extra(extra), opens, lit };
         let Some(response) = self.row(ctx, top, row, live) else { return false };
         if response.hovered() {
             self.side.point_at(0, opens.then_some(extra.id), ctx.dt);
@@ -274,14 +278,30 @@ impl MenuBarPage {
         }
         let left = rect.left() + TEXT_LEFT;
         let name = controls::truncate(ctx.canvas, row.name, font::body(), right - left);
-        ctx.canvas.text(pos2(left, rect.center().y), Align2::LEFT_CENTER, name, font::body(), label());
+        let name = ctx.canvas.text(pos2(left, rect.center().y), Align2::LEFT_CENTER, name, font::body(), label());
+        if let Some(charge) = row.charge {
+            let at = pos2(name.right() + VALUE_GAP, rect.center().y);
+            let value = format!("{}%", charge.percent);
+            let ink = if charge.low_power { YELLOW } else { secondary_label() };
+            let value = ctx.canvas.text(at, Align2::LEFT_CENTER, value, font::body(), ink);
+            if charge.charging {
+                let bolt = pos2(value.right() + VALUE_GAP * 0.5 + BOLT * 0.5, at.y);
+                glyph::paint(ctx.canvas, Glyph::Bolt, bolt, BOLT, GREEN);
+            }
+            if charge.low_power {
+                let at = pos2(right, rect.center().y);
+                ctx.canvas.text(at, Align2::RIGHT_CENTER, LOW_POWER, font::subheadline(), secondary_label());
+            }
+        }
         response
     }
 
     fn icon(&mut self, ctx: &mut PageCtx<'_>, rect: Rect, extra: &MenuExtra) {
         match &extra.icon {
             ExtraIcon::System(system) => {
-                glyph::paint(ctx.canvas, drawing(*system), rect.center(), GLYPH, label());
+                let low = extra.charge.is_some_and(|charge| charge.low_power);
+                let ink = if low { YELLOW } else { label() };
+                glyph::paint(ctx.canvas, drawing(*system), rect.center(), GLYPH, ink);
             }
             ExtraIcon::App(Some(image)) => {
                 if self.icons.get(&extra.key).is_none_or(|(from, _)| !Arc::ptr_eq(from, image)) {
@@ -359,6 +379,7 @@ pub(crate) mod sample {
     use crate::bridge::{MenuEntry, MenuItem, Tick};
 
     pub(crate) const MOUSE: u64 = 1;
+    pub(crate) const BATTERY: u64 = 3;
     pub(crate) const CONFIG: u64 = 12;
     pub(crate) const LONG: u64 = 123;
 
@@ -367,7 +388,7 @@ pub(crate) mod sample {
     }
 
     fn extra(id: u64, name: &str, icon: ExtraIcon, entries: Vec<MenuEntry>) -> MenuExtra {
-        MenuExtra { id, key: format!("key-{id}"), name: name.into(), icon, entries }
+        MenuExtra { id, key: format!("key-{id}"), name: name.into(), icon, charge: None, entries }
     }
 
     pub(crate) fn view() -> MenuBarView {
@@ -393,6 +414,12 @@ pub(crate) mod sample {
             Item(MenuItem { keys: "\u{2318}Q".into(), ..item(15, "Quit LinearMouse") }),
         ];
         let keys = vec![Item(item(21, "Settings\u{2026}")), Item(item(22, "Quit Karabiner-Elements"))];
+        let battery = vec![
+            Item(MenuItem { enabled: false, ..item(31, "Charging") }),
+            Item(item(32, "Low Power Mode")),
+            Separator,
+            Item(item(33, "Battery Settings\u{2026}")),
+        ];
         MenuBarView {
             on: true,
             allowed: true,
@@ -400,7 +427,10 @@ pub(crate) mod sample {
             extras: vec![
                 extra(2, "Karabiner-Elements", ExtraIcon::App(None), keys),
                 extra(MOUSE, "LinearMouse", ExtraIcon::App(None), mouse),
-                extra(3, "Battery", ExtraIcon::System(SystemExtra::Battery), Vec::new()),
+                MenuExtra {
+                    charge: Some(Charge { percent: 82, charging: true, low_power: false }),
+                    ..extra(BATTERY, "Battery", ExtraIcon::System(SystemExtra::Battery), battery)
+                },
                 extra(4, "Wi-Fi", ExtraIcon::System(SystemExtra::Wifi), Vec::new()),
             ],
         }

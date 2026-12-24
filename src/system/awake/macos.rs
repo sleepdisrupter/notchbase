@@ -5,10 +5,10 @@ use std::ffi::{CStr, c_char, c_void};
 use objc2::rc::Retained;
 use objc2_foundation::NSString;
 
-mod floor;
+use crate::system::pmset::{self, Setting};
 
 pub(super) fn request_lid_floor(disabled: bool, report: impl FnOnce(bool) + Send + 'static) {
-    floor::request(disabled, report);
+    pmset::request(Setting::NoSleep, disabled, report);
 }
 
 const KEEP_AWAKE: [&str; 2] = ["PreventUserIdleDisplaySleep", "PreventUserIdleSystemSleep"];

@@ -1,5 +1,5 @@
-//! Turns sleep off or on with `pmset disablesleep`. The first time asks for an admin password and adds a sudoers rule
-//! that allows only that command, so later switches need no password.
+//! Turns a power setting on or off with `pmset`, which takes an administrator. The first time asks for the password and
+//! adds a sudoers rule that allows only that setting's two commands, so later switches need none.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::process::{Command, Stdio};
@@ -23,6 +23,30 @@ unsafe extern "C" {
     ) -> i32;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Setting {
+    /// No sleep at all, whatever happens to the lid or the charger.
+    NoSleep,
+    LowPower,
+}
+
+impl Setting {
+    fn name(self) -> &'static CStr {
+        match self {
+            Setting::NoSleep => c"disablesleep",
+            Setting::LowPower => c"lowpowermode",
+        }
+    }
+
+    /// The rule's file. Each setting has its own, so allowing one says nothing about the other.
+    fn rule(self) -> &'static CStr {
+        match self {
+            Setting::NoSleep => c"notchbase",
+            Setting::LowPower => c"notchbase-low-power",
+        }
+    }
+}
+
 const FLAG_DEFAULTS: u32 = 0;
 const FLAG_DESTROY_RIGHTS: u32 = 1 << 3;
 
@@ -32,34 +56,35 @@ const DONE: &str = "notchbase-granted";
 
 const GRANT: &CStr = c"set -e
 dir=/etc/sudoers.d
-file=$dir/notchbase
+file=$dir/$4
 mkdir -p -m 755 \"$dir\"
 tmp=$(mktemp \"$dir/.notchbase.XXXXXX\")
 trap 'rm -f \"$tmp\"' EXIT
-printf '%s ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1\\n' \"$1\" > \"$tmp\"
+printf '%s ALL=(root) NOPASSWD: /usr/bin/pmset -a %s 0, /usr/bin/pmset -a %s 1\\n' \"$1\" \"$3\" \"$3\" > \"$tmp\"
 chmod 440 \"$tmp\"
 chown root:wheel \"$tmp\"
 /usr/sbin/visudo -cf \"$tmp\" > /dev/null
 mv \"$tmp\" \"$file\"
-/usr/bin/pmset -a disablesleep \"$2\"
+/usr/bin/pmset -a \"$3\" \"$2\"
 echo notchbase-granted
 ";
 
-pub(super) fn request(disabled: bool, report: impl FnOnce(bool) + Send + 'static) {
+pub(crate) fn request(setting: Setting, on: bool, report: impl FnOnce(bool) + Send + 'static) {
     if cfg!(test) {
         return;
     }
-    std::thread::spawn(move || report(run(disabled)));
+    std::thread::spawn(move || report(run(setting, on)));
 }
 
-fn run(disabled: bool) -> bool {
-    let value = if disabled { "1" } else { "0" };
-    quietly(value) || grant(value) && quietly(value)
+fn run(setting: Setting, on: bool) -> bool {
+    let value = if on { "1" } else { "0" };
+    quietly(setting, value) || grant(setting, value) && quietly(setting, value)
 }
 
-fn quietly(value: &str) -> bool {
+fn quietly(setting: Setting, value: &str) -> bool {
+    let Ok(name) = setting.name().to_str() else { return false };
     Command::new(SUDO)
-        .args(["-n", PMSET, "-a", "disablesleep", value])
+        .args(["-n", PMSET, "-a", name, value])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -67,13 +92,21 @@ fn quietly(value: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn grant(value: &str) -> bool {
+fn grant(setting: Setting, value: &str) -> bool {
     let (Some(user), Ok(value)) = (account(), CString::new(value)) else {
         return false;
     };
     let user = CString::new(user).expect("a checked account name has no NUL");
-    let argv: [*const c_char; 6] =
-        [c"-c".as_ptr(), GRANT.as_ptr(), c"notchbase".as_ptr(), user.as_ptr(), value.as_ptr(), ptr::null()];
+    let argv: [*const c_char; 8] = [
+        c"-c".as_ptr(),
+        GRANT.as_ptr(),
+        c"notchbase".as_ptr(),
+        user.as_ptr(),
+        value.as_ptr(),
+        setting.name().as_ptr(),
+        setting.rule().as_ptr(),
+        ptr::null(),
+    ];
     unsafe {
         let mut auth: *mut c_void = ptr::null_mut();
         if AuthorizationCreate(ptr::null(), ptr::null(), FLAG_DEFAULTS, &mut auth) != 0 {
@@ -134,16 +167,31 @@ mod tests {
     #[test]
     fn grant_allows_only_the_two_switches() {
         let script = GRANT.to_str().unwrap();
-        assert!(script.contains("disablesleep 0, /usr/bin/pmset -a disablesleep 1"));
+        assert!(script.contains("NOPASSWD: /usr/bin/pmset -a %s 0, /usr/bin/pmset -a %s 1\\n' \"$1\" \"$3\" \"$3\""));
         assert!(script.find("visudo -cf").unwrap() < script.find("mv ").unwrap(), "check before installing");
         assert!(script.trim_end().ends_with(DONE));
+    }
+
+    /// Runs the line that writes the rule, as the shell does, and lets `visudo` judge it.
+    #[test]
+    fn the_rule_names_only_its_own_setting() {
+        let line = GRANT.to_str().unwrap().lines().find(|line| line.starts_with("printf")).unwrap();
+        let line = line.split(" > ").next().unwrap();
+        for setting in [Setting::NoSleep, Setting::LowPower] {
+            let name = setting.name().to_str().unwrap();
+            let output = Command::new("/bin/sh").args(["-c", line, "notchbase", "john", "1", name]).output().unwrap();
+            let rule = String::from_utf8(output.stdout).unwrap();
+            let allowed = format!("/usr/bin/pmset -a {name} 0, /usr/bin/pmset -a {name} 1");
+            assert_eq!(rule, format!("john ALL=(root) NOPASSWD: {allowed}\n"));
+        }
+        assert_ne!(Setting::NoSleep.rule(), Setting::LowPower.rule());
     }
 
     #[test]
     fn tests_never_show_the_dialog() {
         let reported = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let seen = reported.clone();
-        request(true, move |_| seen.store(true, std::sync::atomic::Ordering::SeqCst));
+        request(Setting::LowPower, true, move |_| seen.store(true, std::sync::atomic::Ordering::SeqCst));
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!reported.load(std::sync::atomic::Ordering::SeqCst), "nothing should run under test");
     }

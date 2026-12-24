@@ -13,6 +13,8 @@ pub(crate) mod menu_extras;
 pub(crate) mod menus;
 pub(crate) mod mission_control;
 pub(crate) mod permissions;
+#[cfg(target_os = "macos")]
+pub(crate) mod pmset;
 pub(crate) mod power;
 pub(crate) mod sensors;
 pub(crate) mod session;
