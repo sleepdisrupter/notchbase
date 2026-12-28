@@ -121,6 +121,25 @@ pub fn take_try_restore() -> bool {
     TRY_RESTORE.swap(false, Ordering::SeqCst)
 }
 
+/// Starts this app over once it has let go: the dock and the switcher alone set up too differently to trade places
+/// while running. From its bundle when it has one, so macOS knows it as the same app with the same permissions.
+pub fn start_again() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let bundle = exe.ancestors().nth(3).filter(|app| app.extension().is_some_and(|e| e == "app"));
+    let mut command = match bundle {
+        Some(app) if std::env::var_os("NOTCHBASE_DOCK_DIR").is_none() => {
+            let mut open = std::process::Command::new("/usr/bin/open");
+            // A new one even while this one is still on its way out.
+            open.args(["-g", "-n"]).arg(app);
+            open
+        }
+        _ => std::process::Command::new(&exe),
+    };
+    if let Err(err) = command.spawn() {
+        eprintln!("notchbase-dock: could not start again: {err}");
+    }
+}
+
 /// SIGINT, SIGTERM and SIGHUP ask the event loop to quit, which restores the Dock on the way out. A panic restores
 /// it on the spot.
 pub fn install_handlers(dir: &Path) {
@@ -141,6 +160,7 @@ pub fn install_handlers(dir: &Path) {
         }
         if let Some(dir) = DATA_DIR.get() {
             let _ = real_dock::restore(dir, &real_dock::System);
+            crate::switcher::system_switcher(true);
             release(dir);
         }
         previous(info);

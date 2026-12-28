@@ -44,6 +44,8 @@ mod usage;
 
 // AppKit, Accessibility, ScreenCaptureKit and the system Dock.
 #[cfg(target_os = "macos")]
+mod alone;
+#[cfg(target_os = "macos")]
 mod app;
 #[cfg(target_os = "macos")]
 mod app_menu;
@@ -62,6 +64,8 @@ mod real_dock;
 #[cfg(target_os = "macos")]
 mod switcher;
 #[cfg(target_os = "macos")]
+mod switching;
+#[cfg(target_os = "macos")]
 mod titlebar;
 #[cfg(target_os = "macos")]
 mod wallpaper;
@@ -75,7 +79,8 @@ use mac as os;
 const HELP: &str = "notchbase dock: a Dock for macOS in the notchbase style
 
 Usage:
-  notchbase-dock                 start the dock and hide the system Dock
+  notchbase-dock                 start the dock and hide the system Dock (or, with the dock off in dock.json
+                                 and its switcher kept, only the switcher)
   notchbase-dock --quit          ask a running dock to quit (it puts the system Dock back)
   notchbase-dock --restore-dock  put the system Dock back, quitting a running dock first
   notchbase-dock --status        say whether a dock is running
@@ -277,7 +282,15 @@ fn run() -> i32 {
     // A dock that was killed (or made way for this one) may have left macOS's Cmd+Tab off; it's turned off again
     // only while this one catches it.
     switcher::system_switcher(true);
-    let result = app::run(dir.clone());
+    let alone = config::Config::read(&dir).is_some_and(|c| c.switcher_alone());
+    let result = if alone {
+        // A dock that was killed may have left the system Dock hidden, and its screens' edges written down.
+        let _ = real_dock::restore(&dir, &real_dock::System);
+        let _ = std::fs::remove_file(dir.join(app::AREAS_FILE));
+        alone::run(dir.clone())
+    } else {
+        app::run(dir.clone())
+    };
     // `run` restores on the way out; this covers an event loop that failed to start. Not when making way for a
     // newer copy, which takes the hidden Dock over.
     if !lifecycle::take_handover(&dir) {
@@ -286,7 +299,12 @@ fn run() -> i32 {
     }
     lifecycle::release(&dir);
     match result {
-        Ok(()) => 0,
+        Ok(again) => {
+            if again && !lifecycle::quit_requested() {
+                lifecycle::start_again();
+            }
+            0
+        }
         Err(err) => {
             eprintln!("notchbase-dock: {err}");
             1

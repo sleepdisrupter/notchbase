@@ -5,9 +5,9 @@ use egui::{Id, Rect, pos2};
 
 use super::rows::{CHOICE, INSET, Row, Toggle, paint_text, pill, pill_width, stepper, toggled};
 use super::search::Said;
-#[cfg(not(windows))]
-use crate::bridge::DockMissionControl;
 use crate::bridge::{Action, DockChange, DockSide, DockStackSort, DockStackView, DockView};
+#[cfg(not(windows))]
+use crate::bridge::{DockMissionControl, DockSwitcher};
 use crate::pages::PageCtx;
 use crate::ui::list::TEXT_GAP;
 use crate::ui::segmented::segmented;
@@ -70,6 +70,8 @@ pub(super) enum DockRow {
     Switcher,
     #[cfg(not(windows))]
     WindowsKeys,
+    #[cfg(not(windows))]
+    SwitcherAsks,
 }
 
 use DockRow::*;
@@ -83,8 +85,17 @@ pub(super) const GROUPS: &[(&str, &[DockRow])] = &[
     ("Behaviour", &[Displays, Fullscreen, Avoid, Previews, Mission]),
     ("Downloads", &[Downloads, StackView, StackSort]),
     ("Animations", &[OpenEffect, MinimizeEffect, MinimizeTime, Pulse]),
-    ("Cmd+Tab", &[Switcher, WindowsKeys]),
 ];
+/// The switcher's rows. It runs with the dock off too, so they're under Windows rather than here.
+#[cfg(not(windows))]
+pub(super) const SWITCHER_TITLE: &str = "App switcher";
+#[cfg(not(windows))]
+pub(super) const SWITCHER: &[DockRow] = &[Switcher, WindowsKeys, SwitcherAsks];
+#[cfg(not(windows))]
+pub(super) const SWITCHER_HINT: &str = "Lists the apps with a window on the pointer's screen";
+/// Where to find them, for anyone looking where they used to be.
+#[cfg(not(windows))]
+pub(super) const SWITCHER_MOVED: &str = "The app switcher is in Settings \u{203a} Windows";
 /// Windows has no Mission Control or Cmd+Tab rows.
 #[cfg(windows)]
 pub(super) const GROUPS: &[(&str, &[DockRow])] = &[
@@ -134,9 +145,11 @@ impl DockRow {
             MinimizeTime => "Minimize time",
             Pulse => "Music pulse",
             #[cfg(not(windows))]
-            Switcher => "Dock's own switcher",
+            Switcher => "Switcher",
             #[cfg(not(windows))]
             WindowsKeys => "Windows shortcuts",
+            #[cfg(not(windows))]
+            SwitcherAsks => "Permissions",
         }
     }
 
@@ -166,11 +179,21 @@ impl DockRow {
             MinimizeTime => "Shorter is snappier",
             Pulse => PULSE,
             #[cfg(not(windows))]
-            Switcher => "Shows on the pointer's screen, only its windows",
+            Switcher => match dock.switcher() {
+                DockSwitcher::Off => "macOS's own",
+                DockSwitcher::WithDock => "With the dock",
+                DockSwitcher::Always => "Dock on or off",
+            },
             #[cfg(not(windows))]
-            WindowsKeys if !dock.replace_switcher => "Turn on the dock's own switcher to use this",
+            WindowsKeys if !dock.replace_switcher => "Turn on the switcher to use this",
+            #[cfg(not(windows))]
+            WindowsKeys if dock.switcher() == DockSwitcher::WithDock && !dock.running => {
+                "Choose Always above to use this without the dock"
+            }
             #[cfg(not(windows))]
             WindowsKeys => "\u{2325}Tab switches apps, \u{2318}Tab opens Mission Control",
+            #[cfg(not(windows))]
+            SwitcherAsks => "Accessibility for keys, Screen Recording for pictures",
         }
     }
 
@@ -198,9 +221,11 @@ impl DockRow {
             MinimizeTime => "speed animation duration",
             Pulse => "music beat spotify",
             #[cfg(not(windows))]
-            Switcher => "cmd tab app switcher alt",
+            Switcher => "cmd tab app switcher alt without dock",
             #[cfg(not(windows))]
             WindowsKeys => "alt option tab win windows pc keyboard mission control task view switcher",
+            #[cfg(not(windows))]
+            SwitcherAsks => "accessibility screen recording switcher",
         }
     }
 
@@ -294,12 +319,21 @@ impl DockRow {
             }
             Pulse => flag(ctx, row, dock.music_pulse, can).then_some(DockChange::MusicPulse(!dock.music_pulse)),
             #[cfg(not(windows))]
-            Switcher => flag(ctx, row, dock.replace_switcher, can)
-                .then_some(DockChange::ReplaceSwitcher(!dock.replace_switcher)),
-            // Only the dock's own switcher takes Option+Tab, so it waits for that one.
+            // The switcher doesn't wait for the dock to have run: it needs none of its file.
+            Switcher => {
+                let current = DockSwitcher::ALL.iter().position(|s| *s == dock.switcher()).unwrap_or(0);
+                choice(ctx, row, &["Off", "With dock", "Always"], current, live)
+                    .map(|i| DockChange::Switcher(DockSwitcher::ALL[i]))
+            }
+            // Only notchbase's own switcher takes Option+Tab, so it waits for that one.
             #[cfg(not(windows))]
-            WindowsKeys => flag(ctx, row, dock.windows_shortcuts, can && dock.replace_switcher)
+            WindowsKeys => flag(ctx, row, dock.windows_shortcuts, live && dock.replace_switcher)
                 .then_some(DockChange::WindowsShortcuts(!dock.windows_shortcuts)),
+            #[cfg(not(windows))]
+            SwitcherAsks => {
+                paint_text(ctx, &Row { rect, title, detail }, rect.right() - INSET + TEXT_GAP);
+                None
+            }
         };
         change.map(Action::Dock)
     }
@@ -370,11 +404,13 @@ mod tests {
                 cut.extend(cut_words(&mut harness, *row, &dock).into_iter().map(|words| format!("{row:?}: {words}")));
             }
         }
-        // Its words change with the switcher row above it.
+        // The switcher's words change with what it's set to.
         #[cfg(not(windows))]
-        for replace_switcher in [false, true] {
-            let dock = DockView { found: true, running: true, replace_switcher, ..DockView::DEFAULT };
-            cut.extend(cut_words(&mut harness, WindowsKeys, &dock).into_iter().map(|words| format!("keys: {words}")));
+        for (replace_switcher, switcher_without_dock) in [(false, false), (true, false), (true, true)] {
+            let dock = DockView { found: true, replace_switcher, switcher_without_dock, ..DockView::DEFAULT };
+            for row in SWITCHER {
+                cut.extend(cut_words(&mut harness, *row, &dock).into_iter().map(|words| format!("{row:?}: {words}")));
+            }
         }
         assert!(cut.is_empty(), "{cut:#?}");
     }
@@ -404,11 +440,33 @@ mod tests {
     fn windows_shortcuts_wait_for_the_dock_switcher() {
         assert_eq!(pressed_keys(true), [Action::Dock(DockChange::WindowsShortcuts(true))]);
         assert!(pressed_keys(false).is_empty(), "macOS's own switcher can't take Option+Tab");
-        let off = DockView { found: true, replace_switcher: false, ..DockView::DEFAULT };
+        let off = DockView { found: true, running: true, replace_switcher: false, ..DockView::DEFAULT };
         let on = DockView { replace_switcher: true, ..off.clone() };
         assert!(WindowsKeys.detail(&on).contains("Mission Control"));
         assert_ne!(WindowsKeys.detail(&off), WindowsKeys.detail(&on), "and says why it's greyed out");
-        assert!(GROUPS.iter().any(|(_, rows)| rows.contains(&WindowsKeys)));
+        // With the dock off, keys that only run beside it say how to get them.
+        let idle = DockView { running: false, ..on.clone() };
+        assert!(WindowsKeys.detail(&idle).contains("Always"));
+        let always = DockView { switcher_without_dock: true, ..idle };
+        assert!(WindowsKeys.detail(&always).contains("Mission Control"));
+        assert!(SWITCHER.contains(&WindowsKeys));
+    }
+
+    /// The choice is there to press before the dock has ever run, since it doesn't need the dock.
+    #[cfg(not(windows))]
+    #[test]
+    fn always_can_be_chosen_without_ever_running_the_dock() {
+        use crate::pages::harness::{PAGE, press, release};
+        let mut harness = Harness::new();
+        let dock = DockView::DEFAULT;
+        let rect = Rect::from_min_size(PAGE.min, egui::vec2(PAGE.width(), ROW_H));
+        let frame = |harness: &mut Harness, events| harness.frame(events, |ctx| Switcher.paint(ctx, rect, &dock, true));
+        frame(&mut harness, Vec::new());
+        // The last of the three, at the control's right end.
+        let at = egui::pos2(rect.right() - INSET - 20.0, rect.center().y);
+        let asked: Vec<Action> =
+            frame(&mut harness, press(at)).into_iter().chain(frame(&mut harness, release(at))).collect();
+        assert_eq!(asked, [Action::Dock(DockChange::Switcher(DockSwitcher::Always))]);
     }
 
     #[test]
@@ -429,6 +487,8 @@ mod tests {
     #[test]
     fn every_row_has_words() {
         let rows = TOP.iter().chain(GROUPS.iter().flat_map(|(_, rows)| rows.iter()));
+        #[cfg(not(windows))]
+        let rows = rows.chain(SWITCHER);
         for row in rows {
             let said = row.said(&DockView::DEFAULT);
             assert!(!said.title.is_empty() && !said.detail.is_empty() && !said.words.is_empty(), "{row:?}");

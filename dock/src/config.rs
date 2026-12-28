@@ -43,6 +43,10 @@ pub struct Config {
     /// The PC's keys for that switcher: Option+Tab (Alt+Tab) shows it, and Cmd+Tab (the Windows key and Tab) opens
     /// Mission Control instead. Only while `replace_switcher` is on.
     pub windows_shortcuts: bool,
+    /// Keep that switcher when the dock is turned off.
+    pub switcher_without_dock: bool,
+    /// Whether the dock itself is on. Off, this app only runs the switcher (see `switcher_alone`).
+    pub show_dock: bool,
     /// Resting on a running app's icon shows its open windows side by side (pictures need Screen Recording).
     pub window_previews: bool,
     /// How black the glass is at the top of the dock and at the bottom, 0 (clear) to 1 (solid).
@@ -181,6 +185,8 @@ impl Default for Config {
             hide_in_fullscreen: true,
             replace_switcher: true,
             windows_shortcuts: false,
+            switcher_without_dock: false,
+            show_dock: true,
             window_previews: true,
             glass_tint_top: 0.5,
             glass_tint_bottom: 0.4,
@@ -201,18 +207,41 @@ impl Config {
         dir.join(FILE)
     }
 
-    /// Reads `dock.json`, or makes it from what `seed` gives on the first run.
+    /// Reads `dock.json`, or makes it from what `seed` gives on the first run. A file notchbase's settings made
+    /// before the dock ever ran has no pinned apps yet: those are filled in, and what it does say stays.
     pub fn load_or_seed(dir: &Path, seed: impl FnOnce() -> Option<Self>) -> Self {
-        if let Ok(text) = std::fs::read_to_string(Self::path(dir)) {
-            match serde_json::from_str::<Self>(&text) {
-                Ok(config) => return config.sane(),
-                Err(err) => eprintln!("notchbase-dock: {FILE} could not be read ({err}); using defaults"),
+        let Ok(text) = std::fs::read_to_string(Self::path(dir)) else {
+            let config = seed().unwrap_or_default().sane();
+            config.save(dir);
+            return config;
+        };
+        let config = match serde_json::from_str::<Self>(&text) {
+            Ok(config) => config,
+            Err(err) => {
+                eprintln!("notchbase-dock: {FILE} could not be read ({err}); using defaults");
+                return Self::default();
             }
-            return Self::default();
+        };
+        match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(said)) if !said.contains_key("pinned") => {
+                let config = Self::seeded_under(said, seed().unwrap_or_default()).unwrap_or(config).sane();
+                config.save(dir);
+                config
+            }
+            _ => config.sane(),
         }
-        let config = seed().unwrap_or_default().sane();
-        config.save(dir);
-        config
+    }
+
+    /// `seed` with everything `said` names on top.
+    fn seeded_under(said: serde_json::Map<String, serde_json::Value>, seed: Self) -> Option<Self> {
+        let serde_json::Value::Object(mut whole) = serde_json::to_value(seed).ok()? else { return None };
+        whole.extend(said);
+        serde_json::from_value(serde_json::Value::Object(whole)).ok()
+    }
+
+    /// Whether this app is to run the switcher and nothing else: the dock is off and the switcher stays without it.
+    pub fn switcher_alone(&self) -> bool {
+        !self.show_dock && self.replace_switcher && self.switcher_without_dock
     }
 
     pub fn save(&self, dir: &Path) {
@@ -366,6 +395,32 @@ mod tests {
         assert_eq!(seeded.pinned.len(), 1);
         let again = Config::load_or_seed(&dir, || panic!("the file exists, so no seeding"));
         assert_eq!(again, seeded);
+    }
+
+    #[test]
+    fn a_file_made_by_the_settings_still_gets_the_system_docks_apps() {
+        let dir = scratch("config-switcher-first");
+        std::fs::write(Config::path(&dir), r#"{"show_dock": false, "switcher_without_dock": true, "tile_size": 40}"#)
+            .unwrap();
+        let config = Config::load_or_seed(&dir, || {
+            Some(Config { pinned: vec!["/Applications/Zen.app".into()], tile_size: 64.0, ..Config::default() })
+        });
+        assert_eq!(config.pinned, vec![PathBuf::from("/Applications/Zen.app")]);
+        assert_eq!(config.tile_size, 40.0, "what the file says stays");
+        assert!(config.switcher_alone());
+        assert_eq!(Config::read(&dir), Some(config), "and it's written down");
+    }
+
+    #[test]
+    fn the_switcher_runs_alone_only_when_asked_to() {
+        let read = |text: &str| serde_json::from_str::<Config>(text).unwrap();
+        let older = read("{}");
+        assert!(older.show_dock && !older.switcher_without_dock && !older.switcher_alone());
+        assert!(!read(r#"{"show_dock": false}"#).switcher_alone(), "a dock turned off takes its switcher along");
+        assert!(!read(r#"{"switcher_without_dock": true}"#).switcher_alone(), "the dock is on and has it");
+        assert!(read(r#"{"show_dock": false, "switcher_without_dock": true}"#).switcher_alone());
+        let off = r#"{"show_dock": false, "switcher_without_dock": true, "replace_switcher": false}"#;
+        assert!(!read(off).switcher_alone(), "a switcher that's off");
     }
 
     #[test]

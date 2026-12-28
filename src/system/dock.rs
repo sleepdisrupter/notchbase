@@ -1,13 +1,16 @@
 //! notchbase dock, the separate Dock replacement: its settings, read from and written to its own `dock.json`, and
 //! starting or quitting it. The dock watches that file and takes a change within half a second. Only the keys a change
 //! names are written, so the dock's pinned apps and anything else in the file stay as they are.
+//!
+//! The same helper app runs the switcher when the dock is off and the switcher is kept (`show_dock` false and
+//! `switcher_without_dock`), so "the dock is on" and "the helper is running" are two different things.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value};
 
-use crate::bridge::{DockChange, DockMissionControl, DockSide, DockStackSort, DockStackView, DockView};
+use crate::bridge::{DockChange, DockMissionControl, DockSide, DockStackSort, DockStackView, DockSwitcher, DockView};
 
 /// Whether this platform has the dock at all: macOS only (Windows had it until 0.33).
 pub(crate) const SUPPORTED: bool = cfg!(target_os = "macos");
@@ -33,6 +36,8 @@ const LOOK_EVERY: Duration = Duration::from_millis(700);
 pub(crate) struct DockLink {
     dir: PathBuf,
     view: DockView,
+    /// `show_dock` in the file: the dock is on, not only the switcher.
+    shown: bool,
     stamp: Option<SystemTime>,
     looked: Option<Instant>,
 }
@@ -45,7 +50,7 @@ impl Default for DockLink {
 
 impl DockLink {
     pub(crate) fn new(dir: PathBuf) -> Self {
-        let mut link = Self { dir, view: DockView::default(), stamp: None, looked: None };
+        let mut link = Self { dir, view: DockView::default(), shown: true, stamp: None, looked: None };
         link.reload();
         link
     }
@@ -64,12 +69,24 @@ impl DockLink {
         if stamp != self.stamp {
             self.reload();
         }
-        self.view.running = running(&self.dir);
+        self.view.running = self.shown && running(&self.dir);
     }
 
-    /// Whether the dock is running this moment, looked up now rather than at the last refresh.
+    /// Whether the dock is on this moment, looked up now rather than at the last refresh.
     pub(crate) fn running_now(&self) -> bool {
+        self.shown && running(&self.dir)
+    }
+
+    /// Whether the helper app is running, as the dock or as the switcher alone.
+    pub(crate) fn helper_running(&self) -> bool {
         running(&self.dir)
+    }
+
+    /// At start: the switcher on its own, where it's kept without the dock and isn't running yet.
+    pub(crate) fn resume_switcher(&mut self) {
+        if self.view.switcher() == DockSwitcher::Always && !running(&self.dir) {
+            self.settle(&DockChange::Switcher(DockSwitcher::Always));
+        }
     }
 
     /// Whether the running dock is an older copy of the one inside this notchbase.app: notchbase was updated (and
@@ -93,6 +110,15 @@ impl DockLink {
     /// know included, is stopped, and a fresh one starts and takes the macOS Dock over again. Its own file is left
     /// alone, so the pinned apps and every setting stay. It starts even where nothing was running.
     pub(crate) fn reset(&mut self) {
+        // It's the dock being reset, so the dock is what comes back.
+        let path = self.dir.join(FILE);
+        if let Some(mut object) = read(&path)
+            && object.get("show_dock").and_then(Value::as_bool) == Some(false)
+        {
+            write_change(&mut object, &DockChange::Running(true));
+            write(&self.dir, &path, &object);
+            self.reload();
+        }
         let dir = self.dir.clone();
         let _ = std::thread::Builder::new().name("dock reset".into()).spawn(move || {
             force_stop(&dir);
@@ -112,7 +138,8 @@ impl DockLink {
         self.stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         let object = read(&path);
         self.view = view_of(object.as_ref());
-        self.view.running = running(&self.dir);
+        self.shown = object.as_ref().is_none_or(|o| flag_of(o, "show_dock", true));
+        self.view.running = self.shown && running(&self.dir);
     }
 
     /// Applies `change`: written to `dock.json` (the dock picks it up), or the dock started or quit.
@@ -121,13 +148,8 @@ impl DockLink {
             self.reset();
             return;
         }
-        if let DockChange::Running(on) = change {
-            if *on {
-                start()
-            } else {
-                stop(&self.dir)
-            }
-            self.view.running = *on;
+        if matches!(change, DockChange::Running(_) | DockChange::Switcher(_)) {
+            self.settle(change);
             return;
         }
         let path = self.dir.join(FILE);
@@ -137,6 +159,72 @@ impl DockLink {
             self.reload();
         }
     }
+
+    /// A change to what runs: written down, then the helper started or quit to match.
+    fn settle(&mut self, change: &DockChange) {
+        let path = self.dir.join(FILE);
+        let before = read(&path).unwrap_or_default();
+        let mut object = before.clone();
+        let then = follow(&mut object, running(&self.dir), change);
+        if object != before && write(&self.dir, &path, &object) {
+            self.reload();
+        }
+        match then {
+            Then::Start => start(),
+            Then::Quit => stop(&self.dir),
+            Then::Leave => {}
+        }
+        if let DockChange::Running(on) = change {
+            self.shown = *on;
+            self.view.running = *on;
+        }
+    }
+}
+
+/// What to do with the helper app after a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+    Start,
+    Quit,
+    /// It reads the file and takes care of itself: a running helper turns from dock into switcher, or back, or quits
+    /// once nothing is left for it to do.
+    Leave,
+}
+
+/// Writes what turning the dock or the switcher on or off changes in the file `o`, with the helper running or not.
+fn follow(o: &mut Map<String, Value>, helper_up: bool, change: &DockChange) -> Then {
+    match change {
+        DockChange::Running(true) => {
+            if !flag_of(o, "show_dock", true) {
+                write_change(o, change);
+            }
+            Then::Start
+        }
+        DockChange::Running(false) => {
+            write_change(o, change);
+            let kept = flag_of(o, "replace_switcher", true) && flag_of(o, "switcher_without_dock", false);
+            match (kept, helper_up) {
+                (true, true) => Then::Leave,
+                (true, false) => Then::Start,
+                (false, _) => Then::Quit,
+            }
+        }
+        DockChange::Switcher(when) => {
+            write_change(o, change);
+            if *when == DockSwitcher::Always && !helper_up {
+                // Nothing runs, so the dock is off: only the switcher is to start.
+                write_change(o, &DockChange::Running(false));
+                Then::Start
+            } else {
+                Then::Leave
+            }
+        }
+        _ => Then::Leave,
+    }
+}
+
+fn flag_of(o: &Map<String, Value>, key: &str, default: bool) -> bool {
+    o.get(key).and_then(Value::as_bool).unwrap_or(default)
 }
 
 /// Each screen notchbase dock is up on (its display number), how much of that screen it keeps in points, and from
@@ -216,7 +304,8 @@ pub(crate) fn view_of(object: Option<&Map<String, Value>>) -> DockView {
         _ => base.launch_pop,
     };
     DockView {
-        found: true,
+        // A file the settings made before the dock ever ran has none of the dock's apps yet.
+        found: o.contains_key("pinned"),
         running: false,
         side: text("side").and_then(DockSide::from_key).unwrap_or(base.side),
         tile_size: number("tile_size", base.tile_size).clamp(16.0, 128.0),
@@ -236,6 +325,7 @@ pub(crate) fn view_of(object: Option<&Map<String, Value>>) -> DockView {
         minimize_liquid: text("minimize_effect") != Some("system"),
         minimize_duration: number("minimize_duration", base.minimize_duration).clamp(0.15, 1.5),
         replace_switcher: flag("replace_switcher", base.replace_switcher),
+        switcher_without_dock: flag("switcher_without_dock", base.switcher_without_dock),
         windows_shortcuts: flag("windows_shortcuts", base.windows_shortcuts),
         music_pulse: flag("music_pulse", base.music_pulse),
         show_downloads: flag("show_downloads", base.show_downloads),
@@ -257,7 +347,8 @@ pub(crate) fn write_change(o: &mut Map<String, Value>, change: &DockChange) {
     };
     let number = |n: f32| Value::from((f64::from(n) * 100.0).round() / 100.0);
     match change {
-        DockChange::Running(_) | DockChange::Reset => {}
+        DockChange::Running(on) => set("show_dock", Value::Bool(*on)),
+        DockChange::Reset => {}
         DockChange::Side(side) => set("side", Value::from(side.key())),
         DockChange::TileSize(size) => {
             let size = size.clamp(16.0, 128.0).round();
@@ -283,7 +374,10 @@ pub(crate) fn write_change(o: &mut Map<String, Value>, change: &DockChange) {
         DockChange::LaunchPop(on) => set("launch_effect", Value::from(if *on { "pop" } else { "off" })),
         DockChange::MinimizeLiquid(on) => set("minimize_effect", Value::from(if *on { "liquid" } else { "system" })),
         DockChange::MinimizeDuration(seconds) => set("minimize_duration", number(seconds.clamp(0.15, 1.5))),
-        DockChange::ReplaceSwitcher(on) => set("replace_switcher", Value::Bool(*on)),
+        DockChange::Switcher(when) => {
+            set("replace_switcher", Value::Bool(*when != DockSwitcher::Off));
+            set("switcher_without_dock", Value::Bool(*when == DockSwitcher::Always));
+        }
         DockChange::WindowsShortcuts(on) => set("windows_shortcuts", Value::Bool(*on)),
         DockChange::MusicPulse(on) => set("music_pulse", Value::Bool(*on)),
         DockChange::ShowDownloads(on) => set("show_downloads", Value::Bool(*on)),
@@ -728,12 +822,67 @@ mod tests {
     #[test]
     fn missing_or_older_settings_read_as_the_dock_defaults() {
         assert!(!view_of(None).found);
-        let older: Map<String, Value> = serde_json::from_str(r#"{"launch_effect": false}"#).unwrap();
+        let older: Map<String, Value> = serde_json::from_str(r#"{"pinned": [], "launch_effect": false}"#).unwrap();
         let view = view_of(Some(&older));
         assert!(!view.launch_pop, "an older file's false means off");
         assert!(view.hide_in_fullscreen && view.replace_switcher && view.minimize_liquid);
         assert!(!view.windows_shortcuts, "Cmd+Tab stays the Mac's until asked");
         assert_eq!(view.minimize_duration, 0.4);
+    }
+
+    fn object(text: &str) -> Map<String, Value> {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn turning_the_dock_off_keeps_the_switcher_only_when_asked_to() {
+        let off = DockChange::Running(false);
+        let mut o = object(r#"{"pinned": []}"#);
+        assert_eq!(follow(&mut o, true, &off), Then::Quit, "a switcher that goes with the dock");
+        assert_eq!(o["show_dock"], false);
+        let mut o = object(r#"{"pinned": [], "switcher_without_dock": true}"#);
+        assert_eq!(follow(&mut o, true, &off), Then::Leave, "the running dock turns into the switcher");
+        assert_eq!(follow(&mut o, false, &off), Then::Start);
+        let mut o = object(r#"{"switcher_without_dock": true, "replace_switcher": false}"#);
+        assert_eq!(follow(&mut o, true, &off), Then::Quit);
+        assert_eq!(follow(&mut o, true, &DockChange::Running(true)), Then::Start);
+        assert_eq!(o["show_dock"], true);
+        let mut o = object(r#"{"pinned": []}"#);
+        follow(&mut o, false, &DockChange::Running(true));
+        assert!(!o.contains_key("show_dock"), "nothing to write where the dock is on already");
+    }
+
+    #[test]
+    fn choosing_always_with_the_dock_off_starts_the_switcher_alone() {
+        let mut o = Map::new();
+        assert_eq!(follow(&mut o, false, &DockChange::Switcher(DockSwitcher::Always)), Then::Start);
+        assert_eq!((&o["show_dock"], &o["switcher_without_dock"]), (&Value::Bool(false), &Value::Bool(true)));
+        let view = view_of(Some(&o));
+        assert_eq!(view.switcher(), DockSwitcher::Always);
+        assert!(!view.found, "the dock has still never run");
+        // With the dock running it's only written down.
+        let mut o = object(r#"{"pinned": []}"#);
+        assert_eq!(follow(&mut o, true, &DockChange::Switcher(DockSwitcher::Always)), Then::Leave);
+        assert!(!o.contains_key("show_dock"), "the dock stays on");
+        // Turned off again, a switcher running alone sees it and quits by itself.
+        assert_eq!(follow(&mut o, true, &DockChange::Switcher(DockSwitcher::WithDock)), Then::Leave);
+        assert_eq!(view_of(Some(&o)).switcher(), DockSwitcher::WithDock);
+        assert_eq!(follow(&mut o, false, &DockChange::Switcher(DockSwitcher::Off)), Then::Leave);
+        assert_eq!(view_of(Some(&o)).switcher(), DockSwitcher::Off);
+    }
+
+    #[test]
+    fn the_switcher_alone_is_not_the_dock_being_on() {
+        let dir = std::env::temp_dir().join(format!("notchbase-dock-switcher-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILE), r#"{"show_dock": false, "switcher_without_dock": true}"#).unwrap();
+        // This process stands in for the running helper.
+        std::fs::write(dir.join(PID_FILE), format!("{}\n", std::process::id())).unwrap();
+        let link = DockLink::new(dir.clone());
+        assert_eq!(link.helper_running(), cfg!(target_os = "macos"));
+        assert!(!link.running_now() && !link.view().running);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

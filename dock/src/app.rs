@@ -26,6 +26,7 @@ use crate::liquid::Liquid;
 use crate::minimized::Minimized;
 use crate::pop::{Pop, Reach};
 use crate::side::Side;
+use crate::switching::Switching;
 use crate::windows::{self, Win};
 use crate::{lifecycle, mac, real_dock};
 
@@ -50,7 +51,7 @@ const BADGES_POLL: Duration = Duration::from_secs(1);
 static SYSTEM_TRASH_X: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static SYSTEM_TRASH_Y: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Where the dock tells notchbase which screens it's on and how tall it stands there.
-const AREAS_FILE: &str = "dock-areas.json";
+pub(crate) const AREAS_FILE: &str = "dock-areas.json";
 const CONFIG_POLL: Duration = Duration::from_millis(500);
 const FULLSCREEN_POLL: Duration = Duration::from_millis(250);
 /// Over a full-screen app: how long the pointer rests on the bottom edge before the dock comes up, and how long it's
@@ -163,12 +164,46 @@ struct Shade {
     frame: CGRect,
 }
 
-struct Overlay {
-    gl: GlWindow,
-    liquid: Liquid,
-    shown: bool,
+pub(crate) struct Overlay {
+    pub(crate) gl: GlWindow,
+    pub(crate) liquid: Liquid,
+    pub(crate) shown: bool,
     /// The screen it covers: the live dock's, or the switcher's while that's up on another one.
-    screen: CGRect,
+    pub(crate) screen: CGRect,
+}
+
+impl Overlay {
+    /// The click-through window over `screen` that launches, flights and the switcher are drawn in.
+    pub(crate) fn open(event_loop: &ActiveEventLoop, screen: CGRect) -> Result<Self, String> {
+        let attributes = window_attributes("notchbase dock launch", screen.size.width, screen.size.height);
+        let mut gl = GlWindow::new(event_loop, attributes, false)?;
+        mac::place_window(&gl.window, mac::EFFECT_LEVEL, screen);
+        prevent_activation(&gl.window);
+        let _ = gl.window.set_cursor_hittest(false);
+        let liquid = Liquid::new(&gl.gl, gl.shader_version);
+        // Clear it once, then leave it ordered in: what comes later only redraws it.
+        gl.frame(|_, _, _| {}, |_| {}, None, None);
+        gl.present();
+        mac::show_window(&gl.window, true);
+        Ok(Self { gl, liquid, shown: false, screen })
+    }
+
+    /// Puts it over `frame`'s screen, cleared first so nothing it showed flashes up in its new place. True when it
+    /// moved.
+    pub(crate) fn place(&mut self, frame: CGRect) -> bool {
+        if self.screen == frame {
+            return false;
+        }
+        if self.shown {
+            self.gl.frame(|_, _, _| {}, |_| {}, None, None);
+            self.gl.present();
+            self.shown = false;
+        }
+        mac::place_window(&self.gl.window, mac::EFFECT_LEVEL, frame);
+        self.gl.resized();
+        self.screen = frame;
+        true
+    }
 }
 
 struct Run {
@@ -227,18 +262,12 @@ pub struct App {
     /// A stress run of minimizing and restoring a TextEdit window, while one goes.
     stress: Option<crate::stress::Run>,
     busy: Busy,
-    /// Cmd+Tab's panel, while it's up.
-    switcher: Option<crate::switcher::Switcher>,
-    /// The screen it's on: the one the pointer was on when it opened.
-    switcher_screen: CGRect,
-    /// Apps by when they were last in front, newest first.
-    recent: Vec<i32>,
+    /// Cmd+Tab: its panel while it's up, and what it goes by.
+    switching: Switching,
     /// Downloads coming in, for a bar on the browser fetching them.
     downloads: Option<crate::downloads::Watch>,
     /// The music player playing, for its icon's beat.
     pulse: crate::pulse::Pulse,
-    /// App icons for the switcher, by pid.
-    switch_icons: HashMap<i32, egui::ColorImage>,
     /// Covers the bottom of the screen with what's behind a window while macOS animates it there.
     cover: Option<Cover>,
     /// The picture each window had as it went down, to fly it back up.
@@ -295,9 +324,12 @@ pub struct App {
     listings: HashMap<PathBuf, crate::stack::Listing>,
     last_minimized: Option<Vec<Minimized>>,
     failed: Option<String>,
+    /// The dock was turned off with the switcher kept: quit and start again as the switcher alone.
+    again: bool,
 }
 
-pub fn run(dir: PathBuf) -> Result<(), String> {
+/// Runs the dock until it quits. True: start again, as the switcher alone.
+pub fn run(dir: PathBuf) -> Result<bool, String> {
     let mut builder = EventLoop::<()>::with_user_event();
     builder
         .with_activation_policy(ActivationPolicy::Accessory)
@@ -338,12 +370,10 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
         shade: None,
         stress: None,
         busy: Busy::default(),
-        switcher: None,
-        switcher_screen: CGRect::ZERO,
-        recent: Vec::new(),
+        switching: Switching::default(),
+        again: false,
         downloads: crate::downloads::Watch::start(),
         pulse: crate::pulse::Pulse::start(),
-        switch_icons: HashMap::new(),
         cover: None,
         window_pictures: HashMap::new(),
         window_textures: HashMap::new(),
@@ -386,7 +416,7 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
     app.shutdown();
     match app.failed.take() {
         Some(err) => Err(err),
-        None => result,
+        None => result.map(|()| app.again),
     }
 }
 
@@ -425,21 +455,11 @@ impl App {
         self.overlay.as_ref().map_or_else(|| self.screen_rect(), |o| global_rect(o.screen, self.primary_top))
     }
 
-    /// Puts the overlay over `frame`'s screen, cleared first so nothing it showed flashes up in its new place.
+    /// Puts the overlay over `frame`'s screen.
     fn move_overlay(&mut self, frame: CGRect) {
-        let Some(o) = &mut self.overlay else { return };
-        if o.screen == frame {
-            return;
+        if self.overlay.as_mut().is_some_and(|o| o.place(frame)) {
+            self.needs_frame = true;
         }
-        if o.shown {
-            o.gl.frame(|_, _, _| {}, |_| {}, None, None);
-            o.gl.present();
-            o.shown = false;
-        }
-        mac::place_window(&o.gl.window, mac::EFFECT_LEVEL, frame);
-        o.gl.resized();
-        o.screen = frame;
-        self.needs_frame = true;
     }
 
     /// The dock window's top left corner in global top-left points, along the edge it's laid out on now.
@@ -459,17 +479,7 @@ impl App {
         self.win = Some(w);
 
         let s = self.screen;
-        let mut og =
-            GlWindow::new(event_loop, window_attributes("notchbase dock launch", s.size.width, s.size.height), false)?;
-        mac::place_window(&og.window, mac::EFFECT_LEVEL, s);
-        prevent_activation(&og.window);
-        let _ = og.window.set_cursor_hittest(false);
-        let liquid = Liquid::new(&og.gl, og.shader_version);
-        // Clear it once, then leave it ordered in: launches only redraw it.
-        og.frame(|_, _, _| {}, |_| {}, None, None);
-        og.present();
-        mac::show_window(&og.window, true);
-        self.overlay = Some(Overlay { gl: og, liquid, shown: false, screen: s });
+        self.overlay = Some(Overlay::open(event_loop, s)?);
         self.shade =
             open_shade(event_loop, self.main_screen).map_err(|e| eprintln!("notchbase-dock: no cover: {e}")).ok();
         self.reposition(event_loop);
@@ -687,9 +697,7 @@ impl App {
             }
             self.last_pointer = None;
             // The switcher is laid out for the screens as they were.
-            if let Some(s) = &mut self.switcher {
-                s.close();
-            }
+            self.switching.close();
             self.move_overlay(frame);
             self.needs_frame = true;
         }
@@ -758,7 +766,7 @@ impl App {
             && self.runs.is_empty()
             && self.cover.is_none()
             && self.jobs.is_empty()
-            && self.switcher.is_none()
+            && self.switching.panel.is_none()
     }
 
     /// The pointer came down to the dock on another screen: that one becomes the live dock (taking the pointer,
@@ -851,6 +859,10 @@ impl App {
         // Minimizing is the dock's own while it's on screen.
         let catching = !self.away && self.overlay.is_some();
         self.follow_config(now);
+        if self.again {
+            event_loop.exit();
+            return;
+        }
         self.follow_stacks();
         self.step_stack_keys();
         let liquid = self.dock.config.minimize_effect == crate::config::MinimizeEffect::Liquid;
@@ -863,7 +875,9 @@ impl App {
         crate::switcher::set_catching(
             (catching || windows_keys) && self.dock.config.replace_switcher && crate::titlebar::start(),
         );
-        self.step_switcher_keys();
+        if self.switching.step_keys(self.primary_top) {
+            self.needs_frame = true;
+        }
         if catching {
             crate::titlebar::start();
             for (pid, id) in crate::titlebar::take_minimizes() {
@@ -1070,7 +1084,7 @@ impl App {
 
         slow.mark("pointer");
         let moving = self.needs_frame
-            || self.switcher.as_ref().is_some_and(|s| s.animating())
+            || self.switching.animating()
             || self.dock.animating()
             || self.seats.iter().any(|s| s.dock.animating())
             || !self.runs.is_empty()
@@ -1142,18 +1156,14 @@ impl App {
         }
         self.step_runs(dt);
         self.step_flights(dt);
-        if let Some(s) = &mut self.switcher {
-            s.step(dt);
-            if s.gone() {
-                self.switcher = None;
-                // Shown on another screen, the overlay goes back to the live dock's.
-                self.move_overlay(self.screen);
-            }
+        if self.switching.step(dt) {
+            // Shown on another screen, the overlay goes back to the live dock's.
+            self.move_overlay(self.screen);
         }
         // The panel showing on another screen takes the overlay there. A quick Cmd+Tab never shows it, so it never
         // moves the overlay either.
-        if self.switcher.as_ref().is_some_and(|s| s.visible() && !s.closing) {
-            self.move_overlay(self.switcher_screen);
+        if let Some(screen) = self.switching.showing_on() {
+            self.move_overlay(screen);
         }
 
         // The overlay covers the live dock's screen (or the switcher's): flights, launches and the cover are in
@@ -1170,7 +1180,7 @@ impl App {
                 self.cover = None;
             }
             let cover = &mut self.cover;
-            let switcher = &mut self.switcher;
+            let switcher = &mut self.switching.panel;
             let showing = !self.runs.is_empty()
                 || !flights.is_empty()
                 || cover.is_some()
@@ -1343,123 +1353,11 @@ impl App {
         let fetching = self.downloads.as_ref().map(|w| w.now()).unwrap_or_default();
         let beat =
             self.pulse.step(self.dock.config.music_pulse && !self.away, self.dock.config.music_beat, self.dock.time);
-        self.dock.set_downloads(&fetching, &self.recent);
+        self.dock.set_downloads(&fetching, &self.switching.recent);
         self.dock.set_beat(beat);
         for seat in &mut self.seats {
-            seat.dock.set_downloads(&fetching, &self.recent);
+            seat.dock.set_downloads(&fetching, &self.switching.recent);
             seat.dock.set_beat(beat);
-        }
-    }
-
-    /// Keeps the order apps were last in front, for the switcher.
-    fn note_front(&mut self) {
-        let me = std::process::id() as i32;
-        if let Some(front) = mac::frontmost_pid().filter(|p| *p != me)
-            && self.recent.first() != Some(&front)
-        {
-            self.recent.retain(|p| *p != front);
-            self.recent.insert(0, front);
-        }
-    }
-
-    /// The apps the switcher shows on screen `on` of `screens`: only ones with a window open on that screen right
-    /// now. Hidden apps, minimized windows, windows on other Spaces and windows on other screens are left out. Most
-    /// recently used first.
-    fn switcher_entries(&mut self, screens: &[Rect], on: usize) -> Vec<crate::switcher::Entry> {
-        let running = mac::running_apps();
-        let apps: Vec<(i32, bool)> = running.iter().map(|a| (a.pid, a.hidden)).collect();
-        let shown = crate::switcher::shown_apps(&apps, &windows::switcher_windows(), screens, on);
-        let mut out = Vec::new();
-        for (pid, window) in shown {
-            let Some(app) = running.iter().find(|a| a.pid == pid) else { continue };
-            let mut e = crate::switcher::Entry::new(app.pid, app.name.clone());
-            e.window = Some(window);
-            let icon = self.switch_icons.entry(app.pid).or_insert_with(|| {
-                mac::icon_for_pid(app.pid, 128)
-                    .unwrap_or_else(|| egui::ColorImage::new([1, 1], vec![egui::Color32::TRANSPARENT]))
-            });
-            e.icon = Some(icon.clone());
-            out.push(e);
-        }
-        let rank = |pid: i32| self.recent.iter().position(|p| *p == pid).unwrap_or(usize::MAX);
-        out.sort_by_key(|e| rank(e.pid));
-        out
-    }
-
-    /// Handles what the switcher's keys asked for since the last look.
-    fn step_switcher_keys(&mut self) {
-        use crate::switcher::{Key, Switcher};
-        self.note_front();
-        for key in crate::switcher::take_keys() {
-            self.needs_frame = true;
-            match key {
-                Key::Next | Key::Prev => {
-                    let by = if key == Key::Next { 1 } else { -1 };
-                    match &mut self.switcher {
-                        Some(s) if !s.closing => s.step_by(by),
-                        _ => {
-                            // It opens on the screen the pointer is on, with only that screen's windows.
-                            let screens = mac::screens();
-                            let rects: Vec<Rect> =
-                                screens.iter().map(|s| global_rect(s.frame, self.primary_top)).collect();
-                            let on = crate::switcher::screen_at(mac::pointer(), &rects);
-                            let Some((on, screen)) = on.map(|i| (i, screens[i].frame)) else {
-                                crate::switcher::finished();
-                                continue;
-                            };
-                            let entries = self.switcher_entries(&rects, on);
-                            if entries.is_empty() {
-                                crate::switcher::finished();
-                                continue;
-                            }
-                            self.switcher_screen = screen;
-                            let front = mac::frontmost_pid();
-                            let size = vec2(screen.size.width as f32, screen.size.height as f32);
-                            self.switcher = Some(Switcher::new(entries, key == Key::Next, front, size));
-                        }
-                    }
-                }
-                Key::Release | Key::Choose => self.switch_now(),
-                Key::Esc => match &mut self.switcher {
-                    Some(s) => s.close(),
-                    None => crate::switcher::finished(),
-                },
-                Key::Quit => {
-                    if let Some(s) = self.switcher.as_mut().filter(|s| !s.closing)
-                        && let Some(e) = s.entries.get(s.selected)
-                    {
-                        mac::quit(e.pid);
-                        let i = s.selected;
-                        s.remove(i);
-                    }
-                }
-                Key::Hide => {
-                    if let Some(s) = self.switcher.as_mut().filter(|s| !s.closing)
-                        && let Some(e) = s.entries.get_mut(s.selected)
-                    {
-                        mac::hide(e.pid);
-                        e.hidden = true;
-                    }
-                }
-                Key::Click(at) => {
-                    let corner = global_rect(self.switcher_screen, self.primary_top).min.to_vec2();
-                    if let Some(s) = self.switcher.as_mut().filter(|s| !s.closing) {
-                        match s.at(at - corner) {
-                            Some(i) => {
-                                s.selected = i;
-                                self.switch_now();
-                            }
-                            None => s.close(),
-                        }
-                    } else {
-                        crate::switcher::finished();
-                    }
-                }
-            }
-        }
-        let corner = global_rect(self.switcher_screen, self.primary_top).min.to_vec2();
-        if let Some(s) = self.switcher.as_mut().filter(|s| s.visible() && !s.closing) {
-            s.hover(mac::pointer() - corner);
         }
     }
 
@@ -1470,29 +1368,6 @@ impl App {
         {
             eprintln!("notchbase-dock: drag failed: {err}");
             self.dock.file_drag_ended();
-        }
-    }
-
-    /// Switches to the app picked in the switcher and closes it.
-    fn switch_now(&mut self) {
-        let Some(s) = self.switcher.as_mut().filter(|s| !s.closing) else {
-            crate::switcher::finished();
-            return;
-        };
-        let pick = s.entries.get(s.selected).map(|e| (e.pid, e.window));
-        s.close();
-        match pick {
-            // Its window on this screen comes to the front, not whichever one it last had in front elsewhere. Apps
-            // answer Accessibility slowly at times, so it's on a thread of its own.
-            Some((pid, Some(id))) => {
-                let raised =
-                    std::thread::Builder::new().name("switch".into()).spawn(move || windows::raise_id(pid, id));
-                if raised.is_err() {
-                    mac::activate(pid);
-                }
-            }
-            Some((pid, None)) => mac::activate(pid),
-            None => {}
         }
     }
 
@@ -1642,10 +1517,15 @@ impl App {
         }
         let first = self.config_stamp.is_none();
         self.config_stamp = stamp;
+        let Some(config) = crate::config::Config::read(&self.dir) else { return };
+        // Turned off, with the switcher kept: this dock makes way for the switcher alone.
+        if config.switcher_alone() {
+            self.again = true;
+            return;
+        }
         if first {
             return;
         }
-        let Some(config) = crate::config::Config::read(&self.dir) else { return };
         let running = mac::running_apps();
         for seat in &mut self.seats {
             if config != seat.dock.config {
@@ -2484,7 +2364,7 @@ fn waiting_corner_on(screens: &[Rect], full: &[bool], prefer: Rect, size: egui::
 }
 
 /// A screen's AppKit frame (bottom-left points) in global top-left points, given the main screen's top.
-fn global_rect(frame: CGRect, primary_top: f64) -> Rect {
+pub(crate) fn global_rect(frame: CGRect, primary_top: f64) -> Rect {
     let top = primary_top - (frame.origin.y + frame.size.height);
     Rect::from_min_size(
         pos2(frame.origin.x as f32, top as f32),

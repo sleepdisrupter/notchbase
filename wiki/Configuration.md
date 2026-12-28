@@ -372,7 +372,7 @@ macOS only (Windows had it until 0.33; updating there quits an old dock and puts
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `dock.enabled` | `false` | Set by the **notchbase dock** switch in Settings › Dock. While `true`, notchbase starts the dock when it starts: the copy inside `notchbase.app/Contents/Helpers`, or, for a bare build, `notchbase dock.app` wherever macOS knows it. Off quits it, and the macOS Dock comes back. A copy that finds the dock already running without this key (it was started by hand before the setting existed) sets it to `true` and keeps it running |
+| `dock.enabled` | `false` | Set by the **notchbase dock** switch in Settings › Dock. While `true`, notchbase starts the dock when it starts: the copy inside `notchbase.app/Contents/Helpers`, or, for a bare build, `notchbase dock.app` wherever macOS knows it. Off quits it (or, with the app switcher set to **Always**, leaves only the switcher running), and the macOS Dock comes back. A copy that finds the dock already running without this key (it was started by hand before the setting existed) sets it to `true` and keeps it running |
 | `dock.introduced` | `false` | Set once the one-time "Meet notchbase dock" notice has shown, on either answer (**Turn On** opens Settings › Dock; **Not Now** says where to find it), or as soon as the switch is used. A file from a version without the notice has no such key, so an update shows it once, after the first-launch walkthrough and once the notch is quiet. Set it back to `false` to see it again |
 
 ### layout

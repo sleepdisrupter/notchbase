@@ -63,6 +63,11 @@ const FIXES: &str = "Words you correct are spelled your way next time";
 const FIXES: &str = "Words you say often are spelled your way next time";
 
 #[cfg(target_os = "macos")]
+const ALONE: &str = "Set it to Always in Settings \u{203a} Windows";
+#[cfg(target_os = "macos")]
+const PC_KEYS: &str = "Option+Tab switches, Cmd+Tab is Mission Control";
+
+#[cfg(target_os = "macos")]
 const SHIELD: &str = "The notch stays closed in Mission Control";
 #[cfg(target_os = "macos")]
 const EXPOSE: &str = "App Expos\u{e9} gets your clicks too";
@@ -110,6 +115,15 @@ const KEEP: &str = "Pick which icons stay in Settings, under Notch";
 const FULL_SCREEN: &str = "The button leaves with the menu bar";
 
 pub(super) static NOTES: &[Release] = &[
+    #[cfg(target_os = "macos")]
+    Release {
+        version: "0.40.0",
+        picture: None,
+        changes: &[
+            Change { glyph: Glyph::Frames, title: "Alt+Tab beside the Mac's Dock", caption: ALONE },
+            Change { glyph: Glyph::Grid, title: "Windows shortcuts too", caption: PC_KEYS },
+        ],
+    },
     #[cfg(target_os = "macos")]
     Release {
         version: "0.39.0",

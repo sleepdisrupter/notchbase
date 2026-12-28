@@ -200,7 +200,7 @@ A 40-point **Search settings** field, then the tiles two to a row, 62 points tal
 | --- | --- | --- |
 | **Popups** | how many popups are on ("3 of 3 on", like the Notch tile; a list of names was cut short by half a tile) | Volume indicator, on a Mac Brightness indicator, Bluetooth device notices, Device battery and Throttle notices |
 | **Notch** | "4 of 6 on" | All displays, Wake at the top edge, Move away for keys and clicks, and on a Mac Make room for menus, Show on the lock screen and Haptics |
-| **Windows** | "Layouts on" or "Off" | Window layouts |
+| **Windows** | "Layouts on" or "Off" | Window layouts, and on a Mac [the app switcher](#app-switcher) |
 | **Find** | "On · 1,204,311 items" or "Off" | Find files, Replace Spotlight (Replace the Start menu on Windows), What Find learned · Clear. See [Find](Find.md) |
 | **Assistant** | "Claude", "Claude · ChatGPT · questions only", "3 agents", "Off" | [the Assistant view](#assistant-pagessettingsassistantrs) |
 | **Dock** | "On · bottom · 48 pt" or "Off" (macOS only) | [the Dock view](#dock-pagessettingsdockrs) |
@@ -259,16 +259,27 @@ The `assistant-settings` preview opens this view directly, and `assistant-connec
 
 ### Dock (`pages/settings/dock.rs`)
 
-macOS only, from the **Dock** tile. It shows [notchbase dock](../dock/README.md)'s settings. A **‹ Settings** back button, then a card with the **notchbase dock** switch and a **Permissions** row. While the dock is off, the switch row sums it up ("Liquid animations, live previews and its own Cmd+Tab") and the Permissions row says macOS will ask for Accessibility and Screen Recording next, so the reason comes before the system dialogs. The switch starts or quits the dock and sets `dock.enabled` (see [Configuration](Configuration.md#dock)). Four groups follow, each written straight to the dock's `dock.json`, which the running dock takes within half a second:
+macOS only, from the **Dock** tile. It shows [notchbase dock](../dock/README.md)'s settings. A **‹ Settings** back button, then a card with the **notchbase dock** switch and a **Permissions** row. While the dock is off, the switch row sums it up ("Liquid animations, live previews and its own Cmd+Tab") and the Permissions row says macOS will ask for Accessibility and Screen Recording next, so the reason comes before the system dialogs. The switch starts or quits the dock and sets `dock.enabled` (see [Configuration](Configuration.md#dock)). Three groups follow, each written straight to the dock's `dock.json`, which the running dock takes within half a second:
 
 | Group | Rows |
 | --- | --- |
 | Appearance | Position (Left, Bottom or Right: the edge of the screen it stands on), Icon size (16 to 96 pt), Magnification, Glass (Light, Smoked, Dark), App names |
 | Behaviour | Hide in full screen, Keep windows clear, Window previews, Mission Control (Stay or Fade) |
 | Animations | Open effect, Minimize effect (Liquid or macOS), Minimize time (0.25 to 0.8 s, Liquid only) |
-| Cmd+Tab | Dock's own switcher, Windows shortcuts (⌥Tab switches apps and ⌘Tab opens Mission Control; greyed out while the dock's own switcher is off) |
 
-The rows stay greyed out until the dock has run once and written its file. The one-time **Meet notchbase dock** notice (`notch/notice/dock_intro.rs`, preview `dock-intro`) leads here from **Turn On**. The `dock-settings` preview opens this view directly.
+A line under them says the app switcher is in **Settings › Windows**. The rows stay greyed out until the dock has run once and written its file. The one-time **Meet notchbase dock** notice (`notch/notice/dock_intro.rs`, preview `dock-intro`) leads here from **Turn On**. The `dock-settings` preview opens this view directly.
+
+### App switcher
+
+macOS only, under Window layouts in the **Windows** tile. notchbase's Cmd+Tab switcher lists only the apps with a window on the pointer's screen, and works with the macOS Dock or with notchbase dock. The rows are written to `dock.json`:
+
+| Row | What it does |
+| --- | --- |
+| Switcher | **Off** keeps macOS's Cmd+Tab, **With dock** runs it only while notchbase dock is on (the default), **Always** runs it with the dock off too |
+| Windows shortcuts | ⌥Tab switches apps and ⌘Tab opens Mission Control; greyed out while the switcher is off |
+| Permissions | Says what it asks macOS for: Accessibility for the keys, Screen Recording for the window pictures |
+
+With **Always** and the dock off, the dock's helper app runs the switcher alone: no dock is drawn and the macOS Dock is left as it is. notchbase starts it when it starts.
 
 ### A tool's settings (`pages/settings/tool.rs`)
 

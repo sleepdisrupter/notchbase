@@ -34,7 +34,7 @@ impl Avoider {
         Self { asked: false }
     }
 
-    fn trusted(&mut self) -> bool {
+    pub(crate) fn trusted(&mut self) -> bool {
         if unsafe { AXIsProcessTrusted() } {
             return true;
         }

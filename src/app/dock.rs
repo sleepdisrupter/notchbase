@@ -86,17 +86,19 @@ impl App {
 
     fn settle_dock(&mut self) {
         let running = self.panel.dock.running_now();
+        let helper = self.panel.dock.helper_running();
         match at_start(&self.config.config().dock, running) {
             AtStart::Start => self.panel.dock.apply(&DockChange::Running(true)),
             AtStart::Adopt => {
                 self.dock_intro.pending = false;
                 self.remember_dock(|dock| (dock.enabled, dock.introduced) = (true, true));
             }
-            AtStart::Nothing => {}
+            // The dock is off: its switcher may still be kept.
+            AtStart::Nothing => self.panel.dock.resume_switcher(),
         }
         // Updated while the dock kept running (it's a separate app): swap it for the copy that came with this
         // version. Once per launch, and only for the dock inside this notchbase.app, so it can't go round in circles.
-        if running && self.panel.dock.outdated() {
+        if helper && self.panel.dock.outdated() {
             self.panel.dock.restart();
         }
     }

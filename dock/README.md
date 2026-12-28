@@ -44,6 +44,12 @@ droplet, and a quitting app's slot pinches off and melts back in.
   icon. Raising a single window uses Accessibility, the same permission `avoid_windows` asks for.
 - Cmd+Tab shows the dock's own app switcher (`replace_switcher`, `switcher.rs`) in place of macOS's: on the pointer's
   screen, only the apps with a window open there.
+- **The switcher without the dock** (`switcher_without_dock`, off until chosen): with the dock turned off
+  (`show_dock` false) this app runs only the switcher and its keys beside the macOS Dock, which it never touches
+  (`alone.rs`). It needs Accessibility, and Screen Recording for the window pictures. notchbase's **Settings ›
+  Windows › App switcher** chooses Off, With dock or Always. Turning the dock on or off while it runs makes the app
+  start itself again as the other one. macOS's Cmd+Tab comes back when it quits, and `--restore-dock` brings it back
+  after a kill.
 - **Windows shortcuts** (`windows_shortcuts`, off until turned on): the PC's keys for that switcher. Option+Tab
   (Alt+Tab on a PC keyboard) shows it and letting go of Option switches; Cmd+Tab (the Windows key and Tab) opens
   Mission Control, and pressing it again closes it, as Task View does. Needs `replace_switcher` on. Try it with

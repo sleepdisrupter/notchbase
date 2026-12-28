@@ -24,6 +24,8 @@ pub struct DockView {
     /// Seconds.
     pub minimize_duration: f32,
     pub replace_switcher: bool,
+    /// That switcher stays when the dock is off.
+    pub switcher_without_dock: bool,
     /// The PC's keys for the dock's switcher: Option+Tab switches apps, Cmd+Tab opens Mission Control.
     pub windows_shortcuts: bool,
     /// Spotify's or Music's icon swells on the beat while it plays.
@@ -60,12 +62,35 @@ impl DockView {
         minimize_liquid: true,
         minimize_duration: 0.4,
         replace_switcher: true,
+        switcher_without_dock: false,
         windows_shortcuts: false,
         music_pulse: true,
         show_downloads: true,
         stack_view: DockStackView::Automatic,
         stack_sort: DockStackSort::Added,
     };
+
+    /// When notchbase's own Cmd+Tab switcher runs.
+    pub fn switcher(&self) -> DockSwitcher {
+        match (self.replace_switcher, self.switcher_without_dock) {
+            (false, _) => DockSwitcher::Off,
+            (true, false) => DockSwitcher::WithDock,
+            (true, true) => DockSwitcher::Always,
+        }
+    }
+}
+
+/// Off, only while notchbase dock is on, or whether it is or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockSwitcher {
+    Off,
+    WithDock,
+    Always,
+}
+
+impl DockSwitcher {
+    #[cfg_attr(windows, allow(dead_code))]
+    pub const ALL: [Self; 3] = [Self::Off, Self::WithDock, Self::Always];
 }
 
 /// The edge of the screen the dock stands on: along the bottom, or down the left or right side.
@@ -168,7 +193,7 @@ pub enum DockChange {
     MinimizeDuration(f32),
     /// macOS only: the Windows dock has no switcher of its own.
     #[cfg_attr(windows, allow(dead_code))]
-    ReplaceSwitcher(bool),
+    Switcher(DockSwitcher),
     /// macOS only, like the switcher it changes the keys of.
     #[cfg_attr(windows, allow(dead_code))]
     WindowsShortcuts(bool),

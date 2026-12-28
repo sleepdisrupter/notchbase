@@ -155,7 +155,15 @@ impl Group {
                     blocks.push(items(&rest));
                 }
             }
-            Group::Windows => blocks.push(items(notch::WINDOWS)),
+            Group::Windows => {
+                blocks.push(items(notch::WINDOWS));
+                #[cfg(not(windows))]
+                if crate::system::dock::SUPPORTED {
+                    blocks.push(Block::Section(dock::SWITCHER_TITLE.to_owned()));
+                    blocks.push(Block::Card(dock::SWITCHER.iter().copied().map(Item::Dock).collect()));
+                    blocks.push(Block::Hint(dock::SWITCHER_HINT));
+                }
+            }
             Group::Find => blocks.push(Block::Card(find::ROWS.iter().copied().map(Item::Find).collect())),
             Group::Assistant => {
                 // First, so it is the first thing seen and never below the dozen switches.
@@ -168,6 +176,8 @@ impl Group {
                     blocks.push(Block::Section((*title).to_owned()));
                     blocks.push(Block::Card(rows.iter().copied().map(Item::Dock).collect()));
                 }
+                #[cfg(not(windows))]
+                blocks.push(Block::Hint(dock::SWITCHER_MOVED));
             }
             Group::Tools => {
                 blocks.push(Block::Card(catalog::ROWS.iter().copied().map(Item::Tools).collect()));
